@@ -1585,6 +1585,19 @@ AUTO_SHORTS_DEFAULTS = {
     'create_time': '06:00', 'publish_time': '19:00', 'duration_sec': 30,
 }
 AUTO_SHORTS_STATE_FILE = os.path.join(BASE_DIR, 'auto_shorts_state.json')
+
+# 🎬 SHORTS POOL (v1.4.40): kumpulan video Shorts milik user, di-upload apa
+# adanya (judul = nama file persis, tanpa diubah) 2x/hari (05:00 & 17:00 WIB)
+# secara acak ke channel yang subs-nya masih di bawah 1000. Satu pool
+# bersama per VPS (uploads/shorts_pool/), bukan per channel.
+SHORTS_POOL_DIR = os.path.join(BASE_UPLOAD, 'shorts_pool')
+SHORTS_POOL_STATE_FILE = os.path.join(BASE_DIR, 'shorts_pool_state.json')
+SHORTS_POOL_EXTS = {'.mp4', '.mov', '.webm'}
+SHORTS_POOL_SLOTS = ('05:00', '17:00')
+SHORTS_POOL_SUBS_LIMIT = 1000
+SHORTS_POOL_MAX_DUR_SEC = 180
+SHORTS_POOL_MAX_FILE_BYTES = 200 * 1024 * 1024  # sama seperti galeri
+SHORTS_POOL_SLOT_WINDOW_MIN = 30  # slot dianggap jatuh tempo 30 mnt sesudah jamnya
 AUTO_SHORTS_TITLE_LABELS = {
     'sleep': 'Musik Tidur Nyenyak', 'lofi': 'Lofi Santai untuk Fokus',
     'piano': 'Piano Menenangkan', 'hujan': 'Suara Hujan Menenangkan',
@@ -7950,6 +7963,104 @@ def clear_gallery_folder():
                 except: pass
 
     return jsonify({"status": "success", "message": f"{deleted} file berhasil disapu bersih!"})
+
+# ============================================================
+# 🎬 SHORTS POOL (v1.4.40) — pool bersama per VPS di
+# uploads/shorts_pool/. Upload multi-file dari panel; status per
+# channel (sudah tayang berapa, sisa berapa) untuk kartu dashboard.
+# ============================================================
+@app.route('/api/get_shorts_pool')
+def get_shorts_pool():
+    files = _shorts_pool_list_files()
+    state = _shorts_pool_state_load()
+    chans = []
+    for c in database_channel:
+        yt_id = c.get('yt_id')
+        if not yt_id:
+            continue
+        ent = state.get(yt_id) or {}
+        posted = ent.get('posted') or []
+        chans.append({
+            'yt_id': yt_id, 'name': c.get('name', yt_id),
+            'posted': len(posted),
+            'remaining': max(0, len(files) - len(posted)),
+            'last_slot': ent.get('last_slot'),
+            'status': ent.get('status'),
+            'last_title': ent.get('title'),
+            'last_video_id': ent.get('video_id'),
+        })
+    return jsonify({'status': 'success', 'count': len(files),
+                    'files': files, 'channels': chans})
+
+
+@app.route('/api/upload_shorts_pool', methods=['POST'])
+def upload_shorts_pool():
+    # Pola sama seperti upload_gallery: FormData 'files[]', validasi
+    # magic-byte, batas 200 MB per file. Tidak butuh yt_id (pool bersama).
+    files = (request.files.getlist('files[]')
+             or request.files.getlist('files')
+             or request.files.getlist('file')
+             or list(request.files.values()))
+    if not files:
+        return jsonify({"status": "error", "message": "Tidak ada file yang diterima!"}), 400
+    folder = _shorts_pool_dir()
+    saved, errors = 0, []
+    for f in files:
+        if not f or not f.filename:
+            continue
+        safe_name = os.path.basename(f.filename)
+        ext = os.path.splitext(safe_name)[1].lower()
+        if ext not in SHORTS_POOL_EXTS:
+            errors.append(f"{safe_name}: ekstensi {ext or '(tanpa ekstensi)'} tidak diizinkan (pakai .mp4/.mov/.webm)")
+            continue
+        try:
+            head = f.stream.read(12)
+            try:
+                f.stream.seek(0)
+            except Exception:
+                pass
+            if not _magic_ok(head, ext):
+                errors.append(f"{safe_name}: isi file tidak cocok dengan ekstensi {ext}")
+                continue
+            if f.content_length and f.content_length > SHORTS_POOL_MAX_FILE_BYTES:
+                errors.append(f"{safe_name}: file lebih dari 200 MB")
+                continue
+            dest = os.path.join(folder, safe_name)
+            f.save(dest)
+            if os.path.getsize(dest) > SHORTS_POOL_MAX_FILE_BYTES:
+                try:
+                    os.remove(dest)
+                except Exception:
+                    pass
+                errors.append(f"{safe_name}: file lebih dari 200 MB")
+                continue
+            saved += 1
+        except Exception:
+            print(f"Gagal simpan shorts pool {safe_name}", flush=True)
+            errors.append(f"{safe_name}: gagal disimpan")
+    if saved == 0:
+        return jsonify({"status": "error", "message": "Tidak ada file yang berhasil disimpan. " + "; ".join(errors)}), 500
+    msg = f"{saved} file berhasil diupload ke Shorts Pool"
+    if errors:
+        msg += f" ({len(errors)} gagal: {'; '.join(errors[:3])})"
+    return jsonify({"status": "success", "message": msg})
+
+
+@app.route('/api/delete_shorts_pool_file', methods=['POST'])
+def delete_shorts_pool_file():
+    data = request.get_json(silent=True) or {}
+    name = os.path.basename(str(data.get('name') or ''))
+    if not name:
+        return jsonify({"status": "error", "message": "Nama file wajib diisi."}), 400
+    fp = os.path.join(_shorts_pool_dir(), name)
+    if not os.path.isfile(fp):
+        return jsonify({"status": "error", "message": "File tidak ditemukan."}), 404
+    try:
+        os.remove(fp)
+    except Exception as e:
+        return jsonify({"status": "error", "message": f"Gagal menghapus: {e}"}), 500
+    return jsonify({"status": "success", "message": f"{name} dihapus dari Shorts Pool."})
+
 
 # ============================================================
 # 📝 TITLE BANK ENDPOINT
@@ -17619,6 +17730,402 @@ def _auto_shorts_state_save(state):
         print(f"Gagal simpan auto_shorts_state: {e}", flush=True)
 
 
+# ============================================================
+# 🎬 SHORTS POOL (v1.4.40)
+# Kumpulan video Shorts milik user di uploads/shorts_pool/ (satu pool
+# bersama per VPS). Scheduler meng-upload 1 video acak per channel per
+# slot (05:00 & 17:00 WIB), hanya ke channel yang subs-nya < 1000,
+# judul = nama file persis (tanpa diubah; dipotong ke 100 karakter bila
+# lebih — batas YouTube). Dedupe PER CHANNEL: satu video tidak diulang
+# di channel yang sama sampai semua file di pool sudah pernah tayang
+# di channel itu. State di shorts_pool_state.json (atomic write).
+# ============================================================
+def _shorts_pool_dir():
+    os.makedirs(SHORTS_POOL_DIR, exist_ok=True)
+    return SHORTS_POOL_DIR
+
+
+def _shorts_pool_list_files():
+    """Nama file video di pool (diurutkan), hanya ekstensi yang diizinkan."""
+    d = _shorts_pool_dir()
+    out = []
+    try:
+        for f in sorted(os.listdir(d)):
+            # File tersembunyi / sementara transfer (awalan '.') dilewati.
+            if f.startswith('.'):
+                continue
+            fp = os.path.join(d, f)
+            if os.path.isfile(fp) and os.path.splitext(f)[1].lower() in SHORTS_POOL_EXTS:
+                out.append(f)
+    except Exception:
+        pass
+    return out
+
+
+def _shorts_pool_state_load():
+    try:
+        if os.path.exists(SHORTS_POOL_STATE_FILE):
+            with open(SHORTS_POOL_STATE_FILE, 'r') as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                return d
+    except Exception:
+        pass
+    return {}
+
+
+def _shorts_pool_state_save(state):
+    try:
+        tmp = SHORTS_POOL_STATE_FILE + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(state, f)
+        os.replace(tmp, SHORTS_POOL_STATE_FILE)
+    except Exception as e:
+        print(f"Gagal simpan shorts_pool_state: {e}", flush=True)
+
+
+def _shorts_pool_validate(path):
+    """Validasi file sebelum upload: ekstensi, vertikal, durasi <= 180 dtk.
+    Pakai _probe_video (helper ffprobe yang dipakai QC gate).
+    Kembalikan (ok, alasan). File tidak valid di-skip, TIDAK dihapus."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in SHORTS_POOL_EXTS:
+        return False, f"ekstensi {ext} tidak diizinkan"
+    probe = _probe_video(path)
+    if not probe:
+        return False, 'tidak bisa dibaca (ffprobe gagal)'
+    streams = [s for s in (probe.get('streams') or [])
+               if s.get('codec_type') == 'video']
+    if not streams:
+        return False, 'tidak ada stream video'
+    w, h = streams[0].get('width'), streams[0].get('height')
+    if not w or not h:
+        return False, 'resolusi tidak terbaca'
+    if w >= h:
+        return False, f"bukan vertikal ({w}x{h})"
+    try:
+        dur = float((probe.get('format') or {}).get('duration') or 0)
+    except Exception:
+        dur = 0
+    if dur > SHORTS_POOL_MAX_DUR_SEC:
+        return False, f"durasi {dur:.0f} dtk melebihi {SHORTS_POOL_MAX_DUR_SEC} dtk"
+    return True, ''
+
+
+def _shorts_pool_title(filename):
+    """Judul = nama file TANPA ekstensi, persis — dengan SATU pengecualian
+    (aturan user): karakter EMOJI dibuang (judul/deskripsi YouTube tidak
+    boleh mengandung emoji). Sisanya persis, termasuk hashtag # dan tanda
+    baca. Pola di bawah hanya menyasar karakter emoji + pengikat urutan
+    emoji (ZWJ, variation selector) — BUKAN _CLEAN_REMOVE_RE yang juga
+    membuang panah, angka Romawi, dsb. Spasi ganda bekas emoji dirapikan,
+    lalu dipotong ke 100 karakter (batas judul YouTube)."""
+    base = os.path.splitext(os.path.basename(filename))[0]
+    base = _SHORTS_POOL_EMOJI_RE.sub('', base)
+    base = ' '.join(base.split())
+    return base[:100] if len(base) > 100 else base
+
+
+# Karakter emoji + pengikat urutan emoji (lihat _shorts_pool_title).
+_SHORTS_POOL_EMOJI_RE = re.compile(
+    '['
+    '\U0001F000-\U0001FAFF'  # semua emoji plane 1 (🧟 😀 🎉 ...)
+    '\u2600-\u27BF'          # misc symbols & dingbats (☀ ★ ♠ ♥ ✨ ...)
+    '\u2B00-\u2BFF'          # misc symbols (⭐ ⬛ ...)
+    '\uFE00-\uFE0F'          # variation selectors
+    '\u200D'                 # zero-width joiner (pengikat 🧟‍♀️)
+    '\u20E3'                 # combining enclosing keycap (1️⃣)
+    ']')
+
+
+def _shorts_pool_pick(posted, files):
+    """Pilih acak satu file yang BELUM pernah tayang di channel ini.
+    Kembalikan nama file, atau None bila semua file sudah pernah tayang."""
+    remaining = [f for f in files if f not in (posted or [])]
+    if not remaining:
+        return None
+    return random.choice(remaining)
+
+
+def _shorts_pool_channel_subs(channel):
+    """Subs channel dari cache video_stats_cache.json (dipakai endpoint
+    analytics; TTL 1 jam). Bila basi/tidak ada, refresh sekali via
+    channels().list (1 unit kuota) seperti endpoint analytics; bila API
+    gagal, pakai cache basi; bila tidak ada sama sekali, kembalikan None."""
+    yt_id = channel.get('yt_id')
+    if not yt_id:
+        return None
+    try:
+        cache = _load_video_stats_cache()
+    except Exception:
+        cache = {}
+    ch_stats = cache.get('channel_stats') or {}
+    ent = ch_stats.get(yt_id) or {}
+    now = time.time()
+    if ent.get('subs') is not None and ent.get('fetched_at') \
+            and (now - float(ent.get('fetched_at', 0)) < VIDEO_STATS_CACHE_TTL):
+        return int(ent['subs'])
+    youtube, err = _build_youtube_client_for_channel(channel)
+    if not youtube:
+        return int(ent['subs']) if ent.get('subs') is not None else None
+    try:
+        res = youtube.channels().list(part='statistics', id=yt_id).execute()
+        items = res.get('items') or []
+        if items:
+            subs = int(items[0].get('statistics', {}).get('subscriberCount', 0))
+            ent.update({'subs': subs, 'fetched_at': now})
+            ch_stats[yt_id] = ent
+            cache['channel_stats'] = ch_stats
+            _save_video_stats_cache(cache)
+            return subs
+    except Exception as e:
+        print(f"[shorts-pool] gagal refresh subs {yt_id}: {e}", flush=True)
+    return int(ent['subs']) if ent.get('subs') is not None else None
+
+
+def _shorts_pool_api_error(e):
+    """Pesan error YouTube API yang bisa dibaca manusia."""
+    try:
+        body = json.loads(getattr(e, 'content', b'') or b'{}')
+        msg = (((body.get('error') or {}).get('errors') or [{}])[0].get('message')
+               or (body.get('error') or {}).get('message') or '')
+        if msg:
+            return msg[:300]
+    except Exception:
+        pass
+    return str(e)[:300]
+
+
+def _shorts_pool_upload(channel, filepath, title):
+    """Upload satu file pool ke YouTube (public, langsung tayang).
+    Kembalikan (video_id, None) atau (None, pesan_error).
+    Jalur sama seperti worker upload: failover kredensial sudah di
+    _build_youtube_client_for_channel; resumable + retry 5x untuk 5xx.
+    Kategori 24 (Entertainment — dipakai Shorts pabrik). Video ini file
+    milik user (bukan konten AI pabrik) jadi containsSyntheticMedia
+    TIDAK di-set. Deskripsi kosong."""
+    youtube, err = _build_youtube_client_for_channel(channel)
+    if not youtube:
+        return None, err or 'Tidak bisa membangun koneksi YouTube.'
+    body = {
+        'snippet': {'title': title, 'description': '', 'tags': ['shorts'],
+                    'categoryId': '24'},
+        'status': {'privacyStatus': 'public'},
+    }
+    try:
+        media = MediaFileUpload(filepath, chunksize=1024 * 1024 * 5, resumable=True)
+        req = youtube.videos().insert(part=','.join(body.keys()), body=body,
+                                      media_body=media)
+    except Exception as e:
+        return None, str(e)[:300]
+    resp = None
+    retries = 0
+    while resp is None:
+        try:
+            _, resp = req.next_chunk()
+            retries = 0
+        except HttpError as e:
+            status = 0
+            try:
+                status = int(e.resp.status)
+            except Exception:
+                pass
+            if status and status < 500:
+                return None, _shorts_pool_api_error(e)
+            retries += 1
+            if retries > 5:
+                return None, 'Server YouTube tidak merespons setelah 5x percobaan.'
+        except Exception as e:
+            return None, str(e)[:300]
+    video_id = (resp or {}).get('id')
+    if not video_id:
+        return None, 'YouTube tidak mengembalikan video_id.'
+    try:
+        track_daily_upload(channel.get('yt_id'),
+                           _project_id_of_channel(channel))
+    except Exception:
+        pass
+    return video_id, None
+
+
+def _shorts_pool_record_history(channel, title, filename, video_id):
+    """Catat upload pool ke riwayat (tampil di panel History + statistik
+    per video), bentuk entri sama seperti task yang tayang."""
+    try:
+        now_wib = _wib_now()
+        entry = {
+            'id': f"pool-{channel.get('yt_id')}-{now_wib.strftime('%Y%m%d%H%M')}",
+            'title': title, 'yt_id': channel.get('yt_id'),
+            'channel': channel.get('name', ''),
+            'kind': 'shorts_pool', 'status': 'Tayang! ✅',
+            'video_id': video_id, 'video_url': f'https://youtu.be/{video_id}',
+            'time': now_wib.strftime('%H:%M'),
+            'finished_date': now_wib.strftime('%Y-%m-%d'),
+            'finished_at': time.time(),
+            'file': filename,
+        }
+        with db_lock:
+            history_tasks.insert(0, entry)
+            if len(history_tasks) > 2000:
+                history_tasks.pop()
+            save_tasks_db()
+    except Exception as e:
+        print(f"[shorts-pool] gagal catat riwayat: {e}", flush=True)
+
+
+def _shorts_pool_tick(now_wib=None):
+    """Satu putaran Shorts Pool: jalankan slot (05:00 / 17:00 WIB) yang
+    jatuh tempo — slot dianggap jatuh tempo 30 menit sesudah jamnya
+    (toleran restart). 1 video per slot per channel. Pool kosong:
+    diam (hanya log + 1x alert Telegram per hari). Error per channel
+    ditangkap supaya satu channel gagal tidak mematikan channel lain.
+    Ringkasan harian dikirim sesudah slot 17:00 bila ada video tayang."""
+    now_wib = now_wib or _wib_now()
+    date_str = now_wib.strftime('%Y-%m-%d')
+    due = []
+    for slot in SHORTS_POOL_SLOTS:
+        hh, mm = (int(x) for x in slot.split(':'))
+        slot_dt = now_wib.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if slot_dt <= now_wib < slot_dt + timedelta(minutes=SHORTS_POOL_SLOT_WINDOW_MIN):
+            due.append((slot, f'{date_str} {slot}'))
+    if not due:
+        return
+    pool = _shorts_pool_list_files()
+    state = _shorts_pool_state_load()
+    if not pool:
+        # Pool kosong: TIDAK ada upload, TIDAK ada percobaan — hanya log.
+        # Alert Telegram 1x per hari (bukan per slot, bukan per tick).
+        if state.get('_empty_alert_date') != date_str:
+            state['_empty_alert_date'] = date_str
+            _shorts_pool_state_save(state)
+            print(f"[shorts-pool] pool kosong — slot {due[0][1]} dilewati", flush=True)
+            send_tg_message(
+                "🎬 *Shorts Pool — pool kosong* 📭\n"
+                "Tidak ada video di pool, jadi tidak ada Short yang tayang hari ini. "
+                "Upload video dulu ke Shorts Pool di panel (atau kirim filenya), "
+                "besok saya coba lagi 🙏")
+        return
+    for slot, slot_key in due:
+        aired_today = []
+        quota_skipped = []
+        for channel in list(database_channel):
+            yt_id = channel.get('yt_id')
+            if not yt_id:
+                continue
+            ch_name = channel.get('name', yt_id)
+            try:
+                if _channel_paused(yt_id):
+                    continue
+                subs = _shorts_pool_channel_subs(channel)
+                if subs is None:
+                    print(f"[shorts-pool] lewati {ch_name}: subs tidak diketahui", flush=True)
+                    continue
+                if subs >= SHORTS_POOL_SUBS_LIMIT:
+                    continue  # sudah >= 1000 subs, otomatis berhenti ikut
+                key = str(yt_id)
+                entry = state.get(key) or {}
+                if entry.get('last_slot') == slot_key:
+                    continue  # slot ini sudah jalan untuk channel ini
+                posted = entry.get('posted') or []
+                fname = _shorts_pool_pick(posted, pool)
+                if fname is None:
+                    state[key] = {'posted': posted, 'last_slot': slot_key,
+                                  'status': 'exhausted', 'channel': ch_name,
+                                  'at': now_wib.isoformat()}
+                    _shorts_pool_state_save(state)
+                    print(f"[shorts-pool] lewati {ch_name}: semua {len(pool)} file sudah pernah tayang", flush=True)
+                    continue
+                path = os.path.join(_shorts_pool_dir(), fname)
+                ok, reason = _shorts_pool_validate(path)
+                if not ok:
+                    state[key] = {'posted': posted, 'last_slot': slot_key,
+                                  'status': 'skipped', 'channel': ch_name,
+                                  'file': fname, 'reason': reason,
+                                  'at': now_wib.isoformat()}
+                    _shorts_pool_state_save(state)
+                    print(f"[shorts-pool] lewati {ch_name}: {fname} tidak valid ({reason})", flush=True)
+                    continue
+                # Kuota upload project (100/hari) — cek SEBELUM upload.
+                pid = _project_id_of_channel(channel)
+                if pid and _project_uploads_today(pid) >= 100:
+                    quota_skipped.append(ch_name)
+                    print(f"[shorts-pool] lewati {ch_name}: kuota upload project {pid} habis", flush=True)
+                    continue
+                title = _shorts_pool_title(fname)
+                # Tandai slot SEBELUM upload supaya restart di tengah
+                # upload tidak mengulang slot yang sama.
+                state[key] = {'posted': posted, 'last_slot': slot_key,
+                              'status': 'uploading', 'channel': ch_name,
+                              'file': fname, 'title': title,
+                              'at': now_wib.isoformat()}
+                _shorts_pool_state_save(state)
+                video_id, err = _shorts_pool_upload(channel, path, title)
+                if err:
+                    state[key] = {'posted': posted, 'last_slot': slot_key,
+                                  'status': 'failed', 'channel': ch_name,
+                                  'file': fname, 'title': title, 'reason': err,
+                                  'at': now_wib.isoformat()}
+                    _shorts_pool_state_save(state)
+                    print(f"[shorts-pool] gagal {ch_name}: {err}", flush=True)
+                    send_tg_message(
+                        f"⚠️ *Shorts Pool — upload gagal* 😢\n"
+                        f"📺 Channel: *{_tg_escape(ch_name)}*\n"
+                        f"🎬 Judul: *{_tg_escape(title)}*\n"
+                        f"Penyebab: {_tg_escape(err)[:300]}")
+                    continue
+                posted = posted + [fname]
+                state[key] = {'posted': posted, 'last_slot': slot_key,
+                              'status': 'published', 'channel': ch_name,
+                              'file': fname, 'title': title,
+                              'video_id': video_id,
+                              'video_url': f'https://youtu.be/{video_id}',
+                              'at': now_wib.isoformat()}
+                _shorts_pool_state_save(state)
+                _shorts_pool_record_history(channel, title, fname, video_id)
+                aired_today.append((ch_name, title, video_id))
+                print(f"[shorts-pool] tayang {ch_name}: {title} ({video_id})", flush=True)
+            except Exception as e:
+                print(f"[shorts-pool] error channel {yt_id}: {e}", flush=True)
+                continue
+        if quota_skipped:
+            send_tg_message(
+                "⚠️ *Shorts Pool — kuota upload project habis* ⏳\n"
+                f"Slot {slot} dilewati untuk: *{_tg_escape(', '.join(quota_skipped))}*.\n"
+                "Kuota 100 upload/hari per project Google sudah habis — besok dicoba lagi.")
+        # Ringkasan harian: sesudah slot 17:00, hitung SEMUA yang tayang
+        # hari ini (slot 05:00 + 17:00). Hanya bila ada yang tayang.
+        if slot == '17:00' and state.get('_summary_date') != date_str:
+            state['_summary_date'] = date_str
+            _shorts_pool_state_save(state)
+            todays = [(e.get('channel', '?'), e.get('title', '?'), e.get('video_id', ''))
+                      for k, e in state.items()
+                      if isinstance(e, dict) and e.get('status') == 'published'
+                      and str(e.get('last_slot', '')).startswith(date_str)]
+            if todays:
+                lines = '\n'.join(
+                    f"• {n}: {t}" + (f" — https://youtu.be/{v}" if v else "")
+                    for n, t, v in todays)
+                send_tg_message(
+                    f"🎬 *Shorts Pool — ringkasan hari ini* ✅\n"
+                    f"{len(todays)} video tayang hari ini:\n{lines}")
+
+
+def shorts_pool_scheduler_loop():
+    """Loop latar: bangun tiap 60 detik, jalankan slot Shorts Pool yang
+    jatuh tempo. Tick pertama langsung saat start (supaya restart di
+    tengah jendela slot tetap meng-upload hari itu)."""
+    try:
+        _shorts_pool_tick()
+    except Exception as e:
+        print(f"[shorts-pool] tick awal gagal: {e}", flush=True)
+    while True:
+        time.sleep(60)
+        try:
+            _shorts_pool_tick()
+        except Exception as e:
+            print(f"[shorts-pool] tick gagal: {e}", flush=True)
+
+
 def _auto_shorts_tick(now_wib=None):
     """Satu putaran jadwal otomatis: cek tiap channel yang aktif, buat short
     bila jendelanya jatuh tempo. Satu short per channel per hari jadwal
@@ -17723,6 +18230,9 @@ def auto_shorts_scheduler_loop():
 
 
 threading.Thread(target=auto_shorts_scheduler_loop, daemon=True).start()
+
+# 🎬 SHORTS POOL (v1.4.40): scheduler 05:00 & 17:00 WIB (cek tiap 60 detik).
+threading.Thread(target=shorts_pool_scheduler_loop, daemon=True).start()
 
 # 💾 BACKUP OTOMATIS: scheduler harian (cek tiap 60 detik, jam WIB).
 threading.Thread(target=_backup_daily_loop, daemon=True).start()

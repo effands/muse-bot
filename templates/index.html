@@ -1256,6 +1256,25 @@ input[type=file] { font-family: var(--font-d); font-size: 13px; }
         </div>
       </div>
 
+      <!-- ════════ SHORTS POOL (v1.4.40) ════════ -->
+      <div class="card" style="margin-bottom:14px">
+        <div class="card-head">
+          <span class="card-title">🎬 SHORTS POOL</span>
+          <span class="pill p-cyan" id="sp-count">0 video</span>
+        </div>
+        <div class="card-body">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Video Shorts milikmu di-upload apa adanya (judul = nama file), acak, 2× sehari jam 05:00 &amp; 17:00 WIB, hanya ke channel yang subs-nya masih di bawah 1000. Satu video tidak diulang di channel yang sama sampai semua file di pool sudah pernah tayang di channel itu.</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+            <input type="file" id="sp-file-input" multiple accept=".mp4,.mov,.webm" style="display:none" onchange="uploadShortsPoolFiles(this.files); this.value=''">
+            <button class="btn btn-p btn-sm" onclick="document.getElementById('sp-file-input').click()">⬆️ Upload Video ke Pool</button>
+            <button class="btn btn-g btn-sm" onclick="fetchShortsPool()">↻ Refresh</button>
+            <span id="sp-upload-status" style="font-size:12px;color:var(--muted)"></span>
+          </div>
+          <div id="sp-progress" style="display:none;margin-bottom:10px"><div class="pb-bg"><div class="pb-fill" id="sp-bar" style="width:0%"></div></div><div id="sp-pct" style="font-size:11px;color:var(--muted)">0%</div></div>
+          <div id="shorts-pool-list" style="font-size:12px;color:var(--muted)">Memuat Shorts Pool…</div>
+        </div>
+      </div>
+
       <!-- ════════ TABEL DETAIL CHANNEL ════════ -->
       <div class="card" style="margin-bottom:14px">
         <div class="card-head">
@@ -3176,6 +3195,7 @@ function loadChannels() {
     renderChannelsGrid();
     renderOAuthMapping();
     renderAutoShorts();
+    fetchShortsPool();
     renderTaskChannels();
     renderDashboardChannels();
     updateCenterLogo(); 
@@ -4404,6 +4424,100 @@ function saveAutoShorts(yt_id) {
       if (d.status === 'success') loadChannels();
     })
     .catch(() => toast('Gagal menyimpan jadwal otomatis', 'error'));
+}
+
+// ────────────────────────────────────────────────────────
+//  🎬 SHORTS POOL (v1.4.40) — kartu dashboard: jumlah file pool,
+//  status per channel (subs dari analyticsData, sudah tayang/sisa),
+//  upload multi-file (XHR + progres, pola uploadGalleryFiles),
+//  hapus file pool.
+// ────────────────────────────────────────────────────────
+let _spData = null;
+function fetchShortsPool() {
+  const el = document.getElementById('shorts-pool-list');
+  fetch('/api/get_shorts_pool').then(r => r.json()).then(d => {
+    if (d.status !== 'success') { if (el) el.innerHTML = 'Gagal memuat Shorts Pool.'; return; }
+    _spData = d;
+    renderShortsPool();
+  }).catch(() => { if (el) el.innerHTML = 'Gagal memuat Shorts Pool.'; });
+}
+function renderShortsPool() {
+  const el = document.getElementById('shorts-pool-list');
+  const pill = document.getElementById('sp-count');
+  if (!el || !_spData) return;
+  const d = _spData;
+  if (pill) pill.textContent = d.count + ' video';
+  const subsMap = {};
+  (analyticsData || []).forEach(a => { subsMap[a.yt_id] = a.subs; });
+  let h = '';
+  if (!d.count) {
+    h += '<div style="padding:10px;border:1px dashed var(--border);border-radius:var(--r);text-align:center">Pool masih kosong — upload video Shorts (.mp4/.mov/.webm) pakai tombol di atas.</div>';
+  } else {
+    h += '<div style="margin-bottom:8px"><b style="color:var(--text)">' + d.count + ' video di pool</b> — ' + d.files.slice(0, 5).map(f => escapeHtml(f)).join(', ') + (d.count > 5 ? ' … (+' + (d.count - 5) + ' lagi)' : '') + '</div>';
+  }
+  h += '<div style="max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--r)"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;color:var(--muted)"><th style="padding:6px 8px">Channel</th><th style="padding:6px 8px;text-align:right">Subs</th><th style="padding:6px 8px;text-align:right">Sudah tayang</th><th style="padding:6px 8px;text-align:right">Sisa</th><th style="padding:6px 8px">Status</th></tr></thead><tbody>';
+  h += (d.channels || []).map(c => {
+    const subs = subsMap[c.yt_id];
+    const subsTxt = (subs == null) ? '—' : _fmtNum(subs);
+    const elig = (subs == null) ? '<span class="pill p-muted">Subs belum dicek</span>'
+      : (subs < 1000 ? '<span class="pill p-green">Ikut ✅</span>' : '<span class="pill p-muted">Tidak ikut (≥1000)</span>');
+    const last = c.status === 'published' ? ('✅ ' + escapeHtml(c.last_title || '') + (c.last_slot ? ' (' + escapeHtml(c.last_slot) + ')' : ''))
+      : c.status === 'failed' ? '❌ Gagal: ' + escapeHtml(c.last_title || '')
+      : c.status === 'exhausted' ? 'Semua file sudah tayang di channel ini'
+      : c.status === 'skipped' ? 'Dilewati (file tidak valid)'
+      : c.status === 'uploading' ? '⏳ Meng-upload…'
+      : '—';
+    return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">' + escapeHtml(c.name) + '</td><td style="padding:6px 8px;text-align:right">' + subsTxt + '</td><td style="padding:6px 8px;text-align:right">' + c.posted + '</td><td style="padding:6px 8px;text-align:right">' + c.remaining + '</td><td style="padding:6px 8px">' + elig + ' ' + last + '</td></tr>';
+  }).join('');
+  h += '</tbody></table></div>';
+  if (d.count) {
+    h += '<div style="margin-top:8px;max-height:120px;overflow:auto">';
+    h += d.files.map((f, i) => '<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(f) + '</span><button class="btn btn-g btn-sm" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></div>').join('');
+    h += '</div>';
+  }
+  el.innerHTML = h;
+}
+function uploadShortsPoolFiles(files) {
+  if (!files || !files.length) return;
+  const fd = new FormData();
+  for (let i = 0; i < files.length; i++) fd.append('files[]', files[i]);
+  const st = document.getElementById('sp-upload-status');
+  const prog = document.getElementById('sp-progress');
+  const bar = document.getElementById('sp-bar');
+  const pct = document.getElementById('sp-pct');
+  if (st) st.textContent = '⏳ Meng-upload ' + files.length + ' file…';
+  if (prog) prog.style.display = 'block';
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/upload_shorts_pool', true);
+  xhr.upload.onprogress = e => {
+    if (e.lengthComputable && bar && pct) {
+      const p = Math.round(e.loaded / e.total * 100);
+      bar.style.width = p + '%'; pct.textContent = p + '%';
+    }
+  };
+  xhr.onload = () => {
+    if (prog) prog.style.display = 'none';
+    let d = {};
+    try { d = JSON.parse(xhr.responseText || '{}'); } catch (e) {}
+    if (st) st.textContent = d.message || ('Selesai (HTTP ' + xhr.status + ')');
+    toast(d.message || 'Upload selesai', d.status === 'success' ? 'success' : 'error');
+    fetchShortsPool();
+  };
+  xhr.onerror = () => {
+    if (prog) prog.style.display = 'none';
+    if (st) st.textContent = '❌ Upload gagal (jaringan).';
+    toast('Upload ke Shorts Pool gagal', 'error');
+  };
+  xhr.send(fd);
+}
+function deleteShortsPoolFileByIdx(i) {
+  const name = (_spData && _spData.files) ? _spData.files[i] : null;
+  if (!name) return;
+  if (!confirm('Hapus "' + name + '" dari Shorts Pool?')) return;
+  fetch('/api/delete_shorts_pool_file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) })
+    .then(r => r.json())
+    .then(d => { toast(d.message, d.status === 'success' ? 'success' : 'error'); if (d.status === 'success') fetchShortsPool(); })
+    .catch(() => toast('Gagal menghapus file', 'error'));
 }
 
 // ────────────────────────────────────────────────────────
@@ -7004,7 +7118,7 @@ function fetchAnalytics(force) {
     // 🔥 v1.3.68: opsi filter per GROUP (dari field `group` channel).
     const _groups = []; (channels || []).forEach(c => { const g = (c.group || '').trim(); if (g && _groups.indexOf(g) === -1) _groups.push(g); });
     if (_groups.length) { f.innerHTML += '<optgroup label="👥 GROUP">' + _groups.map(g => `<option value="group:${escapeHtml(g)}">👥 ${escapeHtml(g)}</option>`).join('') + '</optgroup>'; }
-    renderAnalytics(); fetchVideoStats(false); fetchProjectQuotas(); fetchFormulaAnalytics(); fetchMonetization(); fetchNodeStatus();
+    renderAnalytics(); fetchShortsPool(); fetchVideoStats(false); fetchProjectQuotas(); fetchFormulaAnalytics(); fetchMonetization(); fetchNodeStatus();
     if (force) toast('Data channel diperbarui.', 'success');
   }).catch(() => {
     if (force) {

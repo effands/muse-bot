@@ -4514,7 +4514,8 @@ function renderShortsPool() {
   h += '</tbody></table></div>';
   h += '<div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.5">Jam tayang = data Analytics asli 365 hari; "—" berarti channel belum login Analytics (reguler jalan seperti biasa). Ambang strategi: subs 1000, jam tayang 4500 — akan ditinjau sebelum Feb 2027 (syarat monetisasi naik jadi 8000 jam). Override: Auto = ikut grup otomatis, ON/OFF = paksa.</div>';
   if (d.count) {
-    h += '<div style="margin-top:8px;max-height:160px;overflow:auto">';
+    // Daftar file pool sebagai tabel rapi (v1.4.41): Nama File | Ukuran | Status | Resolusi & Durasi | hapus.
+    h += '<div style="margin-top:8px;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--r)"><table style="width:100%;min-width:560px;border-collapse:collapse;font-size:12px;table-layout:fixed"><colgroup><col><col style="width:72px"><col style="width:104px"><col style="width:150px"><col style="width:40px"></colgroup><thead><tr style="text-align:left;color:var(--muted)"><th style="padding:6px 8px">Nama File</th><th style="padding:6px 8px;text-align:right">Ukuran</th><th style="padding:6px 8px">Status</th><th style="padding:6px 8px">Resolusi &amp; Durasi</th><th style="padding:6px 8px"></th></tr></thead><tbody>';
     if (d.file_meta) {
       // Menu Aset Global (?meta=1): nama + ukuran + status valid ffprobe.
       h += d.file_meta.map((m, i) => {
@@ -4522,12 +4523,12 @@ function renderShortsPool() {
         const dims = (m.w && m.h) ? m.w + '×' + m.h : '—';
         const dur = (m.dur != null) ? Math.round(m.dur) + ' dtk' : '—';
         const note = m.valid ? (dims + ' · ' + dur) : escapeHtml(m.reason || 'tidak valid');
-        return '<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0;align-items:center"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(m.name) + '</span><span style="white-space:nowrap">' + _fmtSizeMB(m.size) + '</span><span style="white-space:nowrap">' + badge + '</span><span style="color:var(--muted);white-space:nowrap">' + note + '</span><button class="btn btn-g btn-sm" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></div>';
+        return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + escapeHtml(m.name) + '">' + escapeHtml(m.name) + '</td><td style="padding:6px 8px;text-align:right;white-space:nowrap">' + _fmtSizeMB(m.size) + '</td><td style="padding:6px 8px;white-space:nowrap">' + badge + '</td><td style="padding:6px 8px;color:var(--muted);white-space:nowrap">' + note + '</td><td style="padding:6px 8px;text-align:right"><button class="btn btn-g btn-sm" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></td></tr>';
       }).join('');
     } else {
-      h += d.files.map((f, i) => '<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(f) + '</span><button class="btn btn-g btn-sm" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></div>').join('');
+      h += d.files.map((f, i) => '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + escapeHtml(f) + '">' + escapeHtml(f) + '</td><td style="padding:6px 8px;text-align:right">—</td><td style="padding:6px 8px">—</td><td style="padding:6px 8px;color:var(--muted)">—</td><td style="padding:6px 8px;text-align:right"><button class="btn btn-g btn-sm" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></td></tr>').join('');
     }
-    h += '</div>';
+    h += '</tbody></table></div>';
   }
   el.innerHTML = h;
 }

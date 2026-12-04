@@ -1154,6 +1154,7 @@ input[type=file] { font-family: var(--font-d); font-size: 13px; }
     <button class="nav-item" onclick="go('schedules',this)" id="nb-schedules" title="Jadwal Rutin"><svg class="nav-ic"><use href="#ic-cal"/></svg><span class="nav-label">Jadwal Rutin</span></button>
     <button class="nav-item" onclick="go('history',this)" id="nb-history" title="Riwayat Channel"><svg class="nav-ic"><use href="#ic-clock"/></svg><span class="nav-label">Riwayat Channel</span></button>
     <div class="nav-section">STUDIO</div>
+    <button class="nav-item" onclick="go('aset-global',this)" id="nb-aset-global" title="Aset Global"><svg class="nav-ic"><use href="#ic-gallery"/></svg><span class="nav-label">Aset Global</span></button>
     <button class="nav-item" onclick="go('gallery',this)" id="nb-gallery" title="Asset Gallery"><svg class="nav-ic"><use href="#ic-gallery"/></svg><span class="nav-label">Asset Gallery</span></button>
     <button class="nav-item" onclick="go('titles',this)" id="nb-titles" title="Title Generator"><svg class="nav-ic"><use href="#ic-title"/></svg><span class="nav-label">Title Generator</span></button>
     <button class="nav-item" onclick="go('batch',this)" id="nb-batch" title="Batch Creator"><svg class="nav-ic"><use href="#ic-batch"/></svg><span class="nav-label">Batch Creator</span></button>
@@ -1256,22 +1257,15 @@ input[type=file] { font-family: var(--font-d); font-size: 13px; }
         </div>
       </div>
 
-      <!-- ════════ SHORTS POOL (v1.4.40) ════════ -->
+      <!-- ════════ SHORTS POOL — ringkasan (v1.4.40; kartu lengkap pindah ke menu Aset Global) ════════ -->
       <div class="card" style="margin-bottom:14px">
         <div class="card-head">
           <span class="card-title">🎬 SHORTS POOL</span>
           <span class="pill p-cyan" id="sp-count">0 video</span>
         </div>
         <div class="card-body">
-          <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Video Shorts milikmu di-upload apa adanya (judul = nama file), acak, 2× sehari jam 05:00 &amp; 17:00 WIB. Channel dikelompokkan menurut yang dikejar — jam tayang, subscribe, atau keduanya (ambang: subs 1000, jam tayang 4500). Video reguler terjadwal berhenti otomatis untuk channel yang jam tayangnya sudah ≥4500 jam; Shorts Pool jalan untuk channel yang subs-nya masih di bawah 1000. Satu video tidak diulang di channel yang sama sampai semua file di pool sudah pernah tayang di channel itu.</div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
-            <input type="file" id="sp-file-input" multiple accept=".mp4,.mov,.webm" style="display:none" onchange="uploadShortsPoolFiles(this.files); this.value=''">
-            <button class="btn btn-p btn-sm" onclick="document.getElementById('sp-file-input').click()">⬆️ Upload Video ke Pool</button>
-            <button class="btn btn-g btn-sm" onclick="fetchShortsPool()">↻ Refresh</button>
-            <span id="sp-upload-status" style="font-size:12px;color:var(--muted)"></span>
-          </div>
-          <div id="sp-progress" style="display:none;margin-bottom:10px"><div class="pb-bg"><div class="pb-fill" id="sp-bar" style="width:0%"></div></div><div id="sp-pct" style="font-size:11px;color:var(--muted)">0%</div></div>
-          <div id="shorts-pool-list" style="font-size:12px;color:var(--muted)">Memuat Shorts Pool…</div>
+          <div id="sp-summary" style="font-size:12px;color:var(--muted)">Memuat Shorts Pool…</div>
+          <button class="btn btn-p btn-sm" style="margin-top:10px" onclick="go('aset-global')">📂 Buka Aset Global</button>
         </div>
       </div>
 
@@ -1669,6 +1663,31 @@ input[type=file] { font-family: var(--font-d); font-size: 13px; }
       </div>
       <div id="bank-total" style="font-size:12px;font-weight:700;margin-top:10px"></div>
       <div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">Lagu dirakit acak tiap video harian — hapus lagu di sini bila tidak mau dipakai lagi. Menghapus tidak bisa dibatalkan.</div>
+    </div>
+
+    <div id="panel-aset-global" class="panel">
+      <div class="sh" style="margin-bottom:14px">
+        <div><div class="sh-sub">Pool video Shorts bersama — SATU pool untuk semua channel di VPS ini. Upload di sini (tanpa pilih channel); video diacak ke channel yang kejar subscribe, 2× sehari jam 05:00 &amp; 17:00 WIB.</div></div>
+      </div>
+
+      <!-- ════════ SHORTS POOL (v1.4.40) — kartu lengkap, dipindah dari Dashboard ke menu Aset Global (user 23:23 WIB) ════════ -->
+      <div class="card" style="margin-bottom:14px">
+        <div class="card-head">
+          <span class="card-title">🎬 SHORTS POOL</span>
+          <span class="pill p-cyan" id="sp-count-ag">0 video</span>
+        </div>
+        <div class="card-body">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Video Shorts milikmu di-upload apa adanya (judul = nama file), acak, 2× sehari jam 05:00 &amp; 17:00 WIB. SATU pool bersama untuk SEMUA channel — upload di sini tanpa pilih channel. Channel dikelompokkan menurut yang dikejar — jam tayang, subscribe, atau keduanya (ambang: subs 1000, jam tayang 4500). Video reguler terjadwal berhenti otomatis untuk channel yang jam tayangnya sudah ≥4500 jam; Shorts Pool jalan untuk channel yang subs-nya masih di bawah 1000. Satu video tidak diulang di channel yang sama sampai semua file di pool sudah pernah tayang di channel itu.</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+            <input type="file" id="sp-file-input" multiple accept=".mp4,.mov,.webm" style="display:none" onchange="uploadShortsPoolFiles(this.files); this.value=''">
+            <button class="btn btn-p btn-sm" onclick="document.getElementById('sp-file-input').click()">⬆️ Upload Video ke Pool</button>
+            <button class="btn btn-g btn-sm" onclick="fetchShortsPool(true)">↻ Refresh</button>
+            <span id="sp-upload-status" style="font-size:12px;color:var(--muted)"></span>
+          </div>
+          <div id="sp-progress" style="display:none;margin-bottom:10px"><div class="pb-bg"><div class="pb-fill" id="sp-bar" style="width:0%"></div></div><div id="sp-pct" style="font-size:11px;color:var(--muted)">0%</div></div>
+          <div id="shorts-pool-list" style="font-size:12px;color:var(--muted)">Memuat Shorts Pool…</div>
+        </div>
+      </div>
     </div>
 
     <div id="panel-gallery" class="panel">
@@ -2960,6 +2979,7 @@ const PAGE_META = {
   schedules: { t: 'Jadwal Rutin',   s: 'Aturan jadwal berulang per channel — jam, tema, sampai kapan' },
   history:   { t: 'Riwayat Channel', s: 'Riwayat upload pabrik per channel — judul, tanggal, konten, views' },
   gallery:   { t: 'Gallery',          s: 'Kelola audio, background & thumbnail' },
+  'aset-global': { t: 'Aset Global',   s: 'Pool video Shorts bersama — upload global tanpa pilih channel' },
   titles:    { t: 'Title Generator', s: 'Upload bank & generate judul baru' },
   batch:     { t: 'Batch Creator',   s: 'Buat banyak video sekaligus' },
   shorts:    { t: 'Shorts Muse',     s: 'Short dari naskah + CTA, render vertikal' },
@@ -3001,6 +3021,7 @@ function go(id, el) {
   if (id === 'shorts') { refreshShortsDropdowns(); fetchShortsMuse(); }
   if (id === 'playlist') { refreshPlaylistDropdowns(); fetchPlaylistJobs(); }
   if (id === 'bank') fetchBank();
+  if (id === 'aset-global') fetchShortsPool(true);
   if (id === 'history') fetchHistory();
   if (id === 'tasks') loadLogs();
 }
@@ -4433,20 +4454,39 @@ function saveAutoShorts(yt_id) {
 //  hapus file pool.
 // ────────────────────────────────────────────────────────
 let _spData = null;
-function fetchShortsPool() {
+let _spMeta = false; // apakah fetch terakhir memakai ?meta=1 (menu Aset Global)
+function fetchShortsPool(withMeta) {
+  _spMeta = !!withMeta;
   const el = document.getElementById('shorts-pool-list');
-  fetch('/api/get_shorts_pool').then(r => r.json()).then(d => {
+  fetch('/api/get_shorts_pool' + (withMeta ? '?meta=1' : '')).then(r => r.json()).then(d => {
     if (d.status !== 'success') { if (el) el.innerHTML = 'Gagal memuat Shorts Pool.'; return; }
     _spData = d;
     renderShortsPool();
   }).catch(() => { if (el) el.innerHTML = 'Gagal memuat Shorts Pool.'; });
 }
+function _spRefetch() { fetchShortsPool(_spMeta); }
+function renderShortsPoolSummary() {
+  const el = document.getElementById('sp-summary');
+  if (!el || !_spData) return;
+  const d = _spData;
+  const ikut = (d.channels || []).filter(c => c.pool).length;
+  const last = (d.channels || []).filter(c => c.status === 'published' && c.last_title).slice(0, 3);
+  let h = '<b style="color:var(--text)">' + d.count + ' video di pool</b> · ' + ikut + ' channel ikut Pool (subs &lt;1000)';
+  if (last.length) {
+    h += '<br>Terakhir tayang: ' + last.map(c => escapeHtml(c.name) + ' — ' + escapeHtml(c.last_title)).join('; ');
+  }
+  h += '<br><span style="color:var(--muted)">Upload &amp; kelola pool di menu Aset Global (tanpa pilih channel).</span>';
+  el.innerHTML = h;
+}
 function renderShortsPool() {
   const el = document.getElementById('shorts-pool-list');
   const pill = document.getElementById('sp-count');
+  const pillAg = document.getElementById('sp-count-ag');
   if (!el || !_spData) return;
   const d = _spData;
   if (pill) pill.textContent = d.count + ' video';
+  if (pillAg) pillAg.textContent = d.count + ' video';
+  renderShortsPoolSummary();
   const subsMap = {};
   (analyticsData || []).forEach(a => { subsMap[a.yt_id] = a.subs; });
   let h = '';
@@ -4474,8 +4514,19 @@ function renderShortsPool() {
   h += '</tbody></table></div>';
   h += '<div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.5">Jam tayang = data Analytics asli 365 hari; "—" berarti channel belum login Analytics (reguler jalan seperti biasa). Ambang strategi: subs 1000, jam tayang 4500 — akan ditinjau sebelum Feb 2027 (syarat monetisasi naik jadi 8000 jam). Override: Auto = ikut grup otomatis, ON/OFF = paksa.</div>';
   if (d.count) {
-    h += '<div style="margin-top:8px;max-height:120px;overflow:auto">';
-    h += d.files.map((f, i) => '<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(f) + '</span><button class="btn btn-g btn-sm" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></div>').join('');
+    h += '<div style="margin-top:8px;max-height:160px;overflow:auto">';
+    if (d.file_meta) {
+      // Menu Aset Global (?meta=1): nama + ukuran + status valid ffprobe.
+      h += d.file_meta.map((m, i) => {
+        const badge = m.valid ? '<span class="pill p-green">✅ Valid</span>' : '<span class="pill p-muted">❌ Tidak valid</span>';
+        const dims = (m.w && m.h) ? m.w + '×' + m.h : '—';
+        const dur = (m.dur != null) ? Math.round(m.dur) + ' dtk' : '—';
+        const note = m.valid ? (dims + ' · ' + dur) : escapeHtml(m.reason || 'tidak valid');
+        return '<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0;align-items:center"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(m.name) + '</span><span style="white-space:nowrap">' + _fmtSizeMB(m.size) + '</span><span style="white-space:nowrap">' + badge + '</span><span style="color:var(--muted);white-space:nowrap">' + note + '</span><button class="btn btn-g btn-sm" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></div>';
+      }).join('');
+    } else {
+      h += d.files.map((f, i) => '<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(f) + '</span><button class="btn btn-g btn-sm" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></div>').join('');
+    }
     h += '</div>';
   }
   el.innerHTML = h;
@@ -4491,7 +4542,7 @@ function setChannelStrategyOverride(yt_id, key, val) {
   ov[key] = val;
   fetch('/api/set_channel_strategy_override', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ yt_id: yt_id, regular: ov.regular, pool: ov.pool }) })
     .then(r => r.json())
-    .then(d => { toast(d.message, d.status === 'success' ? 'success' : 'error'); if (d.status === 'success') fetchShortsPool(); })
+    .then(d => { toast(d.message, d.status === 'success' ? 'success' : 'error'); if (d.status === 'success') _spRefetch(); })
     .catch(() => toast('Gagal menyimpan override', 'error'));
 }
 function uploadShortsPoolFiles(files) {
@@ -4518,7 +4569,7 @@ function uploadShortsPoolFiles(files) {
     try { d = JSON.parse(xhr.responseText || '{}'); } catch (e) {}
     if (st) st.textContent = d.message || ('Selesai (HTTP ' + xhr.status + ')');
     toast(d.message || 'Upload selesai', d.status === 'success' ? 'success' : 'error');
-    fetchShortsPool();
+    _spRefetch();
   };
   xhr.onerror = () => {
     if (prog) prog.style.display = 'none';
@@ -4533,7 +4584,7 @@ function deleteShortsPoolFileByIdx(i) {
   if (!confirm('Hapus "' + name + '" dari Shorts Pool?')) return;
   fetch('/api/delete_shorts_pool_file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) })
     .then(r => r.json())
-    .then(d => { toast(d.message, d.status === 'success' ? 'success' : 'error'); if (d.status === 'success') fetchShortsPool(); })
+    .then(d => { toast(d.message, d.status === 'success' ? 'success' : 'error'); if (d.status === 'success') _spRefetch(); })
     .catch(() => toast('Gagal menghapus file', 'error'));
 }
 

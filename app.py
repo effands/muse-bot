@@ -8015,8 +8015,12 @@ def get_shorts_pool():
             'regular': st['regular'], 'pool': st['pool'],
             'reason': st['reason'], 'override': st['override'],
         })
-    return jsonify({'status': 'success', 'count': len(files),
-                    'files': files, 'channels': chans})
+    resp = {'status': 'success', 'count': len(files),
+            'files': files, 'channels': chans}
+    if request.args.get('meta') == '1':
+        # Menu Aset Global: ukuran + status valid ffprobe per file.
+        resp['file_meta'] = _shorts_pool_file_meta(files)
+    return jsonify(resp)
 
 
 @app.route('/api/upload_shorts_pool', methods=['POST'])
@@ -17871,32 +17875,84 @@ def _shorts_pool_state_save(state):
         print(f"Gagal simpan shorts_pool_state: {e}", flush=True)
 
 
-def _shorts_pool_validate(path):
-    """Validasi file sebelum upload: ekstensi, vertikal, durasi <= 180 dtk.
-    Pakai _probe_video (helper ffprobe yang dipakai QC gate).
-    Kembalikan (ok, alasan). File tidak valid di-skip, TIDAK dihapus."""
+def _shorts_pool_probe_info(path):
+    """Probe ffprobe SEKALI: kembalikan (ok, alasan, w, h, dur_detik).
+    Aturan valid (satu tempat): ekstensi diizinkan, ada stream video,
+    vertikal (w < h), durasi <= SHORTS_POOL_MAX_DUR_SEC."""
     ext = os.path.splitext(path)[1].lower()
     if ext not in SHORTS_POOL_EXTS:
-        return False, f"ekstensi {ext} tidak diizinkan"
+        return False, f"ekstensi {ext} tidak diizinkan", None, None, None
     probe = _probe_video(path)
     if not probe:
-        return False, 'tidak bisa dibaca (ffprobe gagal)'
+        return False, 'tidak bisa dibaca (ffprobe gagal)', None, None, None
     streams = [s for s in (probe.get('streams') or [])
                if s.get('codec_type') == 'video']
     if not streams:
-        return False, 'tidak ada stream video'
+        return False, 'tidak ada stream video', None, None, None
     w, h = streams[0].get('width'), streams[0].get('height')
     if not w or not h:
-        return False, 'resolusi tidak terbaca'
-    if w >= h:
-        return False, f"bukan vertikal ({w}x{h})"
+        return False, 'resolusi tidak terbaca', None, None, None
     try:
         dur = float((probe.get('format') or {}).get('duration') or 0)
     except Exception:
         dur = 0
+    if w >= h:
+        return False, f"bukan vertikal ({w}x{h})", w, h, dur
     if dur > SHORTS_POOL_MAX_DUR_SEC:
-        return False, f"durasi {dur:.0f} dtk melebihi {SHORTS_POOL_MAX_DUR_SEC} dtk"
-    return True, ''
+        return False, f"durasi {dur:.0f} dtk melebihi {SHORTS_POOL_MAX_DUR_SEC} dtk", w, h, dur
+    return True, '', w, h, dur
+
+
+def _shorts_pool_validate(path):
+    """Validasi file sebelum upload: ekstensi, vertikal, durasi <= 180 dtk.
+    Pakai _probe_video (helper ffprobe yang dipakai QC gate).
+    Kembalikan (ok, alasan). File tidak valid di-skip, TIDAK dihapus."""
+    ok, reason, _w, _h, _dur = _shorts_pool_probe_info(path)
+    return ok, reason
+
+
+def _shorts_pool_file_meta(files):
+    """Info per file pool: {name, size, valid, reason, w, h, dur}.
+    Hasil ffprobe di-cache di shorts_pool_state.json ('_file_meta',
+    kunci nama file + ukuran + mtime) supaya panel tidak mem-probe
+    ulang puluhan file tiap kali dibuka — hanya file baru/berubah yang
+    di-probe. Dipakai menu Aset Global (?meta=1 di get_shorts_pool)."""
+    state = _shorts_pool_state_load()
+    cached = state.get('_file_meta') or {}
+    if not isinstance(cached, dict):
+        cached = {}
+    out = []
+    changed = False
+    d = _shorts_pool_dir()
+    for name in files:
+        fp = os.path.join(d, name)
+        try:
+            st = os.stat(fp)
+            size, mtime = st.st_size, st.st_mtime
+        except Exception:
+            size, mtime = 0, 0
+        ent = cached.get(name)
+        if isinstance(ent, dict) and ent.get('size') == size and ent.get('mtime') == mtime:
+            out.append({'name': name, 'size': size, 'valid': ent.get('valid'),
+                        'reason': ent.get('reason') or '', 'w': ent.get('w'),
+                        'h': ent.get('h'), 'dur': ent.get('dur')})
+            continue
+        ok, reason, w, h, dur = _shorts_pool_probe_info(fp)
+        cached[name] = {'size': size, 'mtime': mtime, 'valid': ok,
+                        'reason': reason, 'w': w, 'h': h, 'dur': dur}
+        changed = True
+        out.append({'name': name, 'size': size, 'valid': ok, 'reason': reason,
+                    'w': w, 'h': h, 'dur': dur})
+    for k in [k for k in cached if k not in files]:
+        del cached[k]
+        changed = True
+    if changed:
+        state['_file_meta'] = cached
+        try:
+            _shorts_pool_state_save(state)
+        except Exception as e:
+            print(f"[shorts-pool] gagal simpan _file_meta: {e}", flush=True)
+    return out
 
 
 def _shorts_pool_title(filename):

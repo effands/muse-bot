@@ -4499,6 +4499,10 @@ function renderShortsPool() {
   h += (d.channels || []).map(c => {
     const subs = (c.subs != null) ? c.subs : subsMap[c.yt_id];
     const subsTxt = (subs == null) ? '—' : _fmtNum(subs);
+    // v1.4.43: pertumbuhan subs vs snapshot kemarin (data asli; hijau +,
+    // merah −; kosong bila delta 0 atau tidak ada snapshot kemarin).
+    const dSub = c.subs_delta;
+    const subsDelta = (dSub == null || dSub === 0) ? '' : '<br><span style="font-size:11px;font-weight:600;color:' + (dSub > 0 ? 'var(--green)' : 'var(--accent2)') + '">' + (dSub > 0 ? '+' : '') + dSub + '</span>';
     const watchTxt = (c.watch == null) ? '—' : _fmtNum(Math.round(c.watch));
     const grpPill = '<span class="pill p-cyan" title="' + escapeHtml(c.reason || '') + '">' + escapeHtml(c.group_label || '—') + '</span>';
     // v1.4.43: label toggle + dropdown override disusun VERTIKAL (dulu berdampingan
@@ -4511,7 +4515,7 @@ function renderShortsPool() {
       : c.status === 'skipped' ? 'Dilewati (file tidak valid)'
       : c.status === 'uploading' ? '⏳ Meng-upload…'
       : '—';
-    return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">' + escapeHtml(c.name) + '</td><td style="padding:6px 8px">' + grpPill + '</td><td style="padding:6px 8px;text-align:right">' + subsTxt + '</td><td style="padding:6px 8px;text-align:right">' + watchTxt + '</td><td style="padding:6px 8px">' + reg + '</td><td style="padding:6px 8px">' + pool + '</td><td style="padding:6px 8px;text-align:right">' + c.posted + '</td><td style="padding:6px 8px;text-align:right">' + c.remaining + '</td><td style="padding:6px 8px">' + last + '</td></tr>';
+    return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">' + escapeHtml(c.name) + '</td><td style="padding:6px 8px">' + grpPill + '</td><td style="padding:6px 8px;text-align:right">' + subsTxt + subsDelta + '</td><td style="padding:6px 8px;text-align:right">' + watchTxt + '</td><td style="padding:6px 8px">' + reg + '</td><td style="padding:6px 8px">' + pool + '</td><td style="padding:6px 8px;text-align:right">' + c.posted + '</td><td style="padding:6px 8px;text-align:right">' + c.remaining + '</td><td style="padding:6px 8px">' + last + '</td></tr>';
   }).join('');
   h += '</tbody></table></div>';
   h += '<div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.5">Jam tayang = data Analytics asli 365 hari; "—" berarti channel belum login Analytics (reguler jalan seperti biasa). Ambang strategi: subs 1000, jam tayang 4500 — akan ditinjau sebelum Feb 2027 (syarat monetisasi naik jadi 8000 jam). Override: Auto = ikut grup otomatis, ON/OFF = paksa.</div>';

@@ -7986,6 +7986,21 @@ def get_shorts_pool():
         _cache = _load_video_stats_cache()
     except Exception:
         _cache = {}
+    # 🎯 v1.4.43: delta subs vs snapshot kemarin (data ASLI, bukan estimasi).
+    # Kemarin = tanggal snapshot terbaru SEBELUM hari ini (WIB).
+    _snaps = _cache.get('channel_snapshots') or []
+    _today_str = _wib_now().strftime('%Y-%m-%d')
+    _prev_dates = sorted({str(s.get('date')) for s in _snaps
+                          if s.get('date') and str(s.get('date')) < _today_str})
+    _yday = _prev_dates[-1] if _prev_dates else None
+    _yday_subs = {}
+    if _yday:
+        for _s in _snaps:
+            if str(_s.get('date')) == _yday and _s.get('yt_id'):
+                try:
+                    _yday_subs[_s['yt_id']] = int(_s.get('subs') or 0)
+                except Exception:
+                    pass
     chans = []
     for c in database_channel:
         yt_id = c.get('yt_id')
@@ -8002,6 +8017,12 @@ def get_shorts_pool():
                   'subs': None, 'watch': None, 'regular': True, 'pool': False,
                   'override': {'regular': 'auto', 'pool': 'auto'},
                   'reason': 'Gagal menghitung strategi.'}
+        _delta = None
+        if _yday and st['subs'] is not None and yt_id in _yday_subs:
+            try:
+                _delta = int(st['subs']) - _yday_subs[yt_id]
+            except Exception:
+                _delta = None
         chans.append({
             'yt_id': yt_id, 'name': c.get('name', yt_id),
             'posted': len(posted),
@@ -8010,7 +8031,7 @@ def get_shorts_pool():
             'status': ent.get('status'),
             'last_title': ent.get('title'),
             'last_video_id': ent.get('video_id'),
-            'subs': st['subs'], 'watch': st['watch'],
+            'subs': st['subs'], 'subs_delta': _delta, 'watch': st['watch'],
             'group': st['group'], 'group_label': st['label'],
             'regular': st['regular'], 'pool': st['pool'],
             'reason': st['reason'], 'override': st['override'],
@@ -17990,6 +18011,35 @@ def _shorts_pool_pick(posted, files):
     return random.choice(remaining)
 
 
+def _shorts_pool_pick_no_dup(posted, files, yt_id):
+    """Pilih acak satu file yang belum pernah tayang di channel ini DAN
+    judul finalnya belum pernah tayang di channel ini (cocok PERSIS
+    dengan judul di riwayat tasks_db channel itu — cegah judul duplikat
+    di channel yang sama; judul sama di channel lain tetap boleh).
+    Kembalikan (nama_file, [judul_yang_di-skip_karena_sama]) atau
+    (None, [...]) bila semua file tersisa judulnya sudah tayang."""
+    remaining = [f for f in files if f not in (posted or [])]
+    if not remaining:
+        return None, []
+    aired = set()
+    try:
+        for t in (history_tasks or []):
+            if _history_task_yt_id(t) == yt_id and t.get('title') \
+                    and str(t.get('status') or '').startswith('Tayang!'):
+                aired.add(str(t.get('title')))
+    except Exception:
+        aired = set()
+    random.shuffle(remaining)
+    skipped = []
+    for f in remaining:
+        title = _shorts_pool_title(f)
+        if title in aired:
+            skipped.append(title)
+            continue
+        return f, skipped
+    return None, skipped
+
+
 def _shorts_pool_channel_subs(channel):
     """Subs channel dari cache video_stats_cache.json (dipakai endpoint
     analytics; TTL 1 jam). Bila basi/tidak ada, refresh sekali via
@@ -18189,14 +18239,27 @@ def _shorts_pool_tick(now_wib=None):
                 if entry.get('last_slot') == slot_key:
                     continue  # slot ini sudah jalan untuk channel ini
                 posted = entry.get('posted') or []
-                fname = _shorts_pool_pick(posted, pool)
+                # 🎯 v1.4.43: skip file yang judul finalnya sudah tayang
+                # di channel ini (cocok persis dengan riwayat) — coba
+                # file lain; bila tidak ada yang lolos, lewati slot.
+                fname, dup_skipped = _shorts_pool_pick_no_dup(posted, pool, yt_id)
                 if fname is None:
-                    state[key] = {'posted': posted, 'last_slot': slot_key,
-                                  'status': 'exhausted', 'channel': ch_name,
-                                  'at': now_wib.isoformat()}
-                    _shorts_pool_state_save(state)
-                    print(f"[shorts-pool] lewati {ch_name}: semua {len(pool)} file sudah pernah tayang", flush=True)
+                    if dup_skipped:
+                        state[key] = {'posted': posted, 'last_slot': slot_key,
+                                      'status': 'skipped', 'channel': ch_name,
+                                      'reason': f"semua {len(dup_skipped)} file tersisa judulnya sudah tayang di channel ini",
+                                      'at': now_wib.isoformat()}
+                        _shorts_pool_state_save(state)
+                        print(f"[shorts-pool] lewati {ch_name}: semua file tersisa judulnya sudah tayang ({len(dup_skipped)} judul sama)", flush=True)
+                    else:
+                        state[key] = {'posted': posted, 'last_slot': slot_key,
+                                      'status': 'exhausted', 'channel': ch_name,
+                                      'at': now_wib.isoformat()}
+                        _shorts_pool_state_save(state)
+                        print(f"[shorts-pool] lewati {ch_name}: semua {len(pool)} file sudah pernah tayang", flush=True)
                     continue
+                for _dup in dup_skipped:
+                    print(f"[shorts-pool] skip judul sama {ch_name}: '{_dup}' sudah tayang — coba file lain", flush=True)
                 path = os.path.join(_shorts_pool_dir(), fname)
                 ok, reason = _shorts_pool_validate(path)
                 if not ok:

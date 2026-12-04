@@ -1271,10 +1271,9 @@ input[type=file] { font-family: var(--font-d); font-size: 13px; }
           <div style="overflow-x:auto">
             <table style="width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap">
               <thead><tr style="text-align:left;color:var(--muted);font-family:var(--font-m);font-size:10px;border-bottom:1px solid var(--border)">
-                <th style="padding:6px 8px">CHANNEL</th><th style="padding:6px 8px">STATUS</th><th style="padding:6px 8px">GROUP</th><th style="padding:6px 8px">UPDATED</th>
+                <th style="padding:6px 8px">NO</th><th style="padding:6px 8px">CHANNEL</th><th style="padding:6px 8px">STATUS</th><th style="padding:6px 8px">GROUP</th><th style="padding:6px 8px">UPDATED</th>
                 <th style="padding:6px 8px;text-align:right">SUBSCRIBE</th><th style="padding:6px 8px;text-align:right">VIDEOS</th>
                 <th style="padding:6px 8px;text-align:right">VIEW 48H</th>
-                <th style="padding:6px 8px;text-align:right;width:64px" title="WATCH 30D (est.) — estimasi kasar, bukan data YouTube">WATCH 30D</th>
                 <th style="padding:6px 8px">AGE</th>
                 <th style="padding:6px 8px">MONETISASI</th><th style="padding:6px 8px">OPEN</th>
               </tr></thead>
@@ -7711,7 +7710,7 @@ function renderChannelTable() {
   // (poll 5 menit) — tanpa ini scroll kembali ke kiri tiap refresh.
   const _chWrap = tb.closest('table') ? tb.closest('table').parentElement : null;
   const _chSl = _chWrap ? _chWrap.scrollLeft : 0;
-  tb.innerHTML = rows.map(d => {
+  tb.innerHTML = rows.map((d, i) => {
     const c = chById[d.yt_id] || {};
     const paused = !!c.paused;
     const thumb = c.thumbnail ? `<img src="${escapeHtml(c.thumbnail)}" style="width:28px;height:28px;border-radius:50%;vertical-align:middle;margin-right:6px;object-fit:cover">` : '';
@@ -7722,10 +7721,8 @@ function renderChannelTable() {
       : subsDone ? '<span class="pill mon-subs-done">✅ ' + _fmtNum(mon.subs) + '/' + _fmtNum(mon.subs_required) + ' subs</span>'
       : '<span class="pill p-muted">⏳ ' + _fmtNum(mon.subs) + '/' + _fmtNum(mon.subs_required) + ' subs</span>';
     const v48title = d.snap_48h ? 'Periode ' + d.snap_48h + ' → ' + (d.snap_ref || '') : 'Butuh snapshot 2 hari';
-    const w30title = d.snap_30d ? 'Views 30 hari (' + d.snap_30d + ' → ' + (d.snap_ref || '') + ') × durasi rata-rata blueprint video long — estimasi kasar' : 'Butuh riwayat snapshot / video long pabrik';
-    const w30real = d.watch_30d_real != null;
-    const w30v = w30real ? d.watch_30d_real : d.watch_30d_est_hours;
     return '<tr style="border-bottom:1px solid var(--border)">'
+      + '<td style="padding:6px 8px;color:var(--muted)">' + (i + 1) + '</td>'
       + '<td style="padding:6px 8px">' + thumb + '<b>' + escapeHtml(d.name) + '</b></td>'
       + '<td style="padding:6px 8px">' + statusPillHTML(d.status) + (paused ? ' <span class="pill p-yellow">⏸️ Dijeda</span>' : '') + '</td>'
       + '<td style="padding:6px 8px;white-space:nowrap">' + groupCellHtml(c) + '</td>'
@@ -7733,7 +7730,6 @@ function renderChannelTable() {
       + '<td style="padding:6px 8px;text-align:right">' + _fmtNum(d.subs) + '</td>'
       + '<td style="padding:6px 8px;text-align:right">' + _fmtNum(d.videos) + '</td>'
       + '<td style="padding:6px 8px;text-align:right" title="' + escapeHtml(v48title) + '">' + _fmtNum(d.views_48h) + '</td>'
-      + '<td style="padding:6px 8px;text-align:right" title="' + escapeHtml(w30real ? 'Jam tayang asli (Analytics API, 30 hari)' : w30title) + '">' + (w30v == null ? '—' : Number(w30v).toLocaleString() + ' jam' + (w30real ? ' ✓' : '')) + '</td>'
       + '<td style="padding:6px 8px">' + escapeHtml(d.age_label || '—') + '</td>'
       + '<td style="padding:6px 8px">' + monBadge + '</td>'
       + '<td style="padding:6px 8px"><a href="https://www.youtube.com/channel/' + escapeHtml(d.yt_id) + '" target="_blank" rel="noopener" style="color:var(--accent)">Open ↗</a></td>'
@@ -7747,7 +7743,6 @@ function renderChannelTable() {
   if (noteEl) noteEl.innerHTML = '<details class="data-note"><summary>ⓘ Tentang data ini</summary><div>'
     + 'Views, Subscribe, Videos, Umur channel: <b>YouTube Data API</b> (cache 1 jam). '
     + 'VIEW 48H: selisih dari <b>snapshot harian channel</b> — kolom terisi bertahap; channel baru tampil "—" sampai riwayat snapshot cukup (butuh snapshot 2 hari). '
-    + 'WATCH 30D (est.): views 30 hari × durasi rata-rata blueprint video long channel — <b>estimasi kasar</b>, bukan data YouTube. '
     + 'Jam tayang untuk kesiapan monetisasi adalah <b>estimasi</b> (90 hari terakhir); keputusan akhir monetisasi ada di YouTube Studio. '
     + 'REVENUE tidak ditampilkan — tidak ada data penghasilan dari API; estimasi RPM hanya di kartu Monetisasi di bawah.'
     + (anySnap ? '' : ' <b>Snapshot channel baru mulai tercatat hari ini</b> — kolom delta & tren akan terisi bertahap dalam 2–28 hari.')

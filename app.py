@@ -8113,6 +8113,62 @@ def delete_shorts_pool_file():
     return jsonify({"status": "success", "message": f"{name} dihapus dari Shorts Pool."})
 
 
+@app.route('/api/rename_shorts_pool_file', methods=['POST'])
+def rename_shorts_pool_file():
+    """Rename file di Shorts Pool (panel Aset Global, v1.4.43). Body JSON:
+    {old_name, new_name}. Ekstensi DIKUNCI (harus sama dengan file lama —
+    judul video pool = nama file, jadi rename = ganti judul tayang; aturan
+    skip judul sama tetap berlaku untuk judul baru itu). Validasi: nama
+    baru tidak kosong, tanpa / atau \\, tidak duplikat di pool. Cache
+    _file_meta ikut dipindah (ukuran+mtime sama — rename tidak mengubah
+    isi file), dan nama lama dihapus dari daftar 'posted' tiap channel
+    supaya hitungan sisa tidak salah (file baru dianggap file baru)."""
+    data = request.get_json(silent=True) or {}
+    old = os.path.basename(str(data.get('old_name') or ''))
+    raw_new = str(data.get('new_name') or '')
+    if not old:
+        return jsonify({"status": "error", "message": "Nama lama wajib diisi."}), 400
+    if '/' in raw_new or '\\' in raw_new:
+        return jsonify({"status": "error", "message": "Nama file tidak boleh mengandung / atau \\."}), 400
+    new = os.path.basename(raw_new).strip()
+    if not new:
+        return jsonify({"status": "error", "message": "Nama baru tidak boleh kosong."}), 400
+    if new == old:
+        return jsonify({"status": "success", "message": "Nama tidak berubah."})
+    folder = _shorts_pool_dir()
+    src = os.path.join(folder, old)
+    if not os.path.isfile(src):
+        return jsonify({"status": "error", "message": "File tidak ditemukan."}), 404
+    old_ext = os.path.splitext(old)[1].lower()
+    new_ext = os.path.splitext(new)[1].lower()
+    if new_ext != old_ext:
+        return jsonify({"status": "error", "message": f"Ekstensi tidak boleh diubah (tetap {old_ext or '(tanpa ekstensi)'})."}), 400
+    dst = os.path.join(folder, new)
+    if os.path.exists(dst):
+        return jsonify({"status": "error", "message": "Sudah ada file lain dengan nama itu di pool."}), 400
+    try:
+        os.rename(src, dst)
+    except Exception as e:
+        return jsonify({"status": "error", "message": f"Gagal mengubah nama: {e}"}), 500
+    try:
+        state = _shorts_pool_state_load()
+        meta = state.get('_file_meta') or {}
+        changed = False
+        if isinstance(meta, dict) and old in meta:
+            meta[new] = meta.pop(old)
+            changed = True
+        for _k, _e in state.items():
+            if isinstance(_e, dict) and isinstance(_e.get('posted'), list) and old in _e['posted']:
+                _e['posted'] = [n for n in _e['posted'] if n != old]
+                changed = True
+        if changed:
+            state['_file_meta'] = meta
+            _shorts_pool_state_save(state)
+    except Exception as e:
+        print(f"[shorts-pool] gagal perbarui state sesudah rename: {e}", flush=True)
+    return jsonify({"status": "success", "message": f"'{old}' diubah menjadi '{new}'."})
+
+
 @app.route('/api/set_channel_strategy_override', methods=['POST'])
 def set_channel_strategy_override():
     """Override manual strategi per channel (panel): paksa reguler/pool

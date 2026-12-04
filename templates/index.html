@@ -4521,7 +4521,7 @@ function renderShortsPool() {
   h += '<div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.5">Jam tayang = data Analytics asli 365 hari; "—" berarti channel belum login Analytics (reguler jalan seperti biasa). Ambang strategi: subs 1000, jam tayang 4500 — akan ditinjau sebelum Feb 2027 (syarat monetisasi naik jadi 8000 jam). Override: Auto = ikut grup otomatis, ON/OFF = paksa.</div>';
   if (d.count) {
     // Daftar file pool sebagai tabel rapi (v1.4.41): Nama File | Ukuran | Status | Resolusi & Durasi | hapus.
-    h += '<div style="margin-top:8px;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--r)"><table style="width:100%;min-width:560px;border-collapse:collapse;font-size:12px;table-layout:fixed"><colgroup><col><col style="width:72px"><col style="width:104px"><col style="width:150px"><col style="width:56px"></colgroup><thead><tr style="text-align:left;color:var(--muted)"><th style="padding:6px 8px">Nama File</th><th style="padding:6px 8px;text-align:right">Ukuran</th><th style="padding:6px 8px">Status</th><th style="padding:6px 8px">Resolusi &amp; Durasi</th><th style="padding:6px 10px"></th></tr></thead><tbody>';
+    h += '<div style="margin-top:8px;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--r)"><table style="width:100%;min-width:440px;border-collapse:collapse;font-size:12px;table-layout:fixed"><colgroup><col><col style="width:72px"><col style="width:104px"><col style="width:150px"><col style="width:96px"></colgroup><thead><tr style="text-align:left;color:var(--muted)"><th style="padding:6px 8px">Nama File</th><th style="padding:6px 8px;text-align:right">Ukuran</th><th style="padding:6px 8px">Status</th><th style="padding:6px 8px">Resolusi &amp; Durasi</th><th style="padding:6px 10px"></th></tr></thead><tbody>';
     if (d.file_meta) {
       // Menu Aset Global (?meta=1): nama + ukuran + status valid ffprobe.
       h += d.file_meta.map((m, i) => {
@@ -4529,10 +4529,10 @@ function renderShortsPool() {
         const dims = (m.w && m.h) ? m.w + '×' + m.h : '—';
         const dur = (m.dur != null) ? Math.round(m.dur) + ' dtk' : '—';
         const note = m.valid ? (dims + ' · ' + dur) : escapeHtml(m.reason || 'tidak valid');
-        return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent);font-weight:600" title="' + escapeHtml(m.name) + '">' + escapeHtml(m.name) + '</td><td style="padding:6px 8px;text-align:right;white-space:nowrap">' + _fmtSizeMB(m.size) + '</td><td style="padding:6px 8px;white-space:nowrap">' + badge + '</td><td style="padding:6px 8px;color:var(--muted);white-space:nowrap">' + note + '</td><td style="padding:6px 10px;text-align:center;white-space:nowrap"><button class="btn btn-g btn-sm" style="min-width:32px;padding:6px 10px" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></td></tr>';
+        return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent);font-weight:600" title="' + escapeHtml(m.name) + '">' + escapeHtml(m.name) + '</td><td style="padding:6px 8px;text-align:right;white-space:nowrap">' + _fmtSizeMB(m.size) + '</td><td style="padding:6px 8px;white-space:nowrap">' + badge + '</td><td style="padding:6px 8px;color:var(--muted);white-space:nowrap">' + note + '</td><td style="padding:6px 10px;text-align:center;white-space:nowrap"><span style="display:inline-flex;gap:4px"><button class="btn btn-g btn-sm" style="min-width:32px;padding:6px 10px" onclick="renameShortsPoolFileByIdx(' + i + ')" title="Ubah nama file">✏️</button><button class="btn btn-g btn-sm" style="min-width:32px;padding:6px 10px" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></span></td></tr>';
       }).join('');
     } else {
-      h += d.files.map((f, i) => '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent);font-weight:600" title="' + escapeHtml(f) + '">' + escapeHtml(f) + '</td><td style="padding:6px 8px;text-align:right">—</td><td style="padding:6px 8px">—</td><td style="padding:6px 8px;color:var(--muted)">—</td><td style="padding:6px 10px;text-align:center;white-space:nowrap"><button class="btn btn-g btn-sm" style="min-width:32px;padding:6px 10px" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></td></tr>').join('');
+      h += d.files.map((f, i) => '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent);font-weight:600" title="' + escapeHtml(f) + '">' + escapeHtml(f) + '</td><td style="padding:6px 8px;text-align:right">—</td><td style="padding:6px 8px">—</td><td style="padding:6px 8px;color:var(--muted)">—</td><td style="padding:6px 10px;text-align:center;white-space:nowrap"><span style="display:inline-flex;gap:4px"><button class="btn btn-g btn-sm" style="min-width:32px;padding:6px 10px" onclick="renameShortsPoolFileByIdx(' + i + ')" title="Ubah nama file">✏️</button><button class="btn btn-g btn-sm" style="min-width:32px;padding:6px 10px" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></span></td></tr>').join('');
     }
     h += '</tbody></table></div>';
   }
@@ -4594,6 +4594,23 @@ function deleteShortsPoolFileByIdx(i) {
     .then(r => r.json())
     .then(d => { toast(d.message, d.status === 'success' ? 'success' : 'error'); if (d.status === 'success') _spRefetch(); })
     .catch(() => toast('Gagal menghapus file', 'error'));
+}
+function renameShortsPoolFileByIdx(i) {
+  const name = (_spData && _spData.files) ? _spData.files[i] : null;
+  if (!name) return;
+  // v1.4.43: ubah nama file pool (judul video = nama file, jadi judul
+  // tayang ikut berubah). Ekstensi dikunci server — bila pengguna ikut
+  // mengubah ekstensi di prompt, server menolak dengan pesan jelas.
+  const ext = name.indexOf('.') >= 0 ? name.slice(name.lastIndexOf('.')) : '';
+  const next = prompt('Ubah nama file (ekstensi ' + (ext || '(tanpa ekstensi)') + ' tidak bisa diubah):', name);
+  if (next == null) return;
+  const nn = next.trim();
+  if (!nn) { toast('Nama baru tidak boleh kosong.', 'error'); return; }
+  if (nn === name) return;
+  fetch('/api/rename_shorts_pool_file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old_name: name, new_name: nn }) })
+    .then(r => r.json())
+    .then(d => { toast(d.message, d.status === 'success' ? 'success' : 'error'); if (d.status === 'success') _spRefetch(); })
+    .catch(() => toast('Gagal mengubah nama file', 'error'));
 }
 
 // ────────────────────────────────────────────────────────

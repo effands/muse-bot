@@ -409,11 +409,12 @@ def create_backup(trigger='manual', media_max_bytes=MEDIA_MAX_BYTES):
         return meta
 
 
-# v1.2.26: retensi MAKSIMAL 3 backup terbaru (minta user 16:48 WIB —
-# hemat disk). Harian + pra-update + manual dihitung BERSAMA, hanya
-# 3 terbaru yang disimpan; sisanya dihapus otomatis saat backup baru
-# dibuat (dan sekali saat startup panel — lihat app.py).
-MAX_BACKUPS = 3
+# v1.4.43: retensi MAKSIMAL 1 backup terbaru (perintah user 5 Des 2026
+# 04:42 WIB — "backup itu buat 1 aja"). Harian + pra-update + manual
+# dihitung BERSAMA, hanya 1 terbaru yang disimpan; sisanya dihapus
+# otomatis saat backup baru dibuat (dan sekali saat startup panel —
+# lihat app.py).
+MAX_BACKUPS = 1
 
 
 def _read_version():
@@ -435,8 +436,8 @@ def list_backups():
 
 
 def prune_backups():
-    """Retensi v1.2.26: MAKSIMAL 3 backup terbaru secara total — harian,
-    pra-update, dan manual dihitung bersama (3 terbaru disimpan,
+    """Retensi v1.4.43: MAKSIMAL 1 backup terbaru secara total — harian,
+    pra-update, dan manual dihitung bersama (1 terbaru disimpan,
     sisanya dihapus). Mengembalikan daftar nama file yang dihapus."""
     metas = _load_meta()
     metas.sort(key=lambda m: m.get('created_ts', 0), reverse=True)

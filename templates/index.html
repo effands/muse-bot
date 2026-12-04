@@ -1263,7 +1263,7 @@ input[type=file] { font-family: var(--font-d); font-size: 13px; }
           <span class="pill p-cyan" id="sp-count">0 video</span>
         </div>
         <div class="card-body">
-          <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Video Shorts milikmu di-upload apa adanya (judul = nama file), acak, 2× sehari jam 05:00 &amp; 17:00 WIB, hanya ke channel yang subs-nya masih di bawah 1000. Satu video tidak diulang di channel yang sama sampai semua file di pool sudah pernah tayang di channel itu.</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Video Shorts milikmu di-upload apa adanya (judul = nama file), acak, 2× sehari jam 05:00 &amp; 17:00 WIB. Channel dikelompokkan menurut yang dikejar — jam tayang, subscribe, atau keduanya (ambang: subs 1000, jam tayang 4500). Video reguler terjadwal berhenti otomatis untuk channel yang jam tayangnya sudah ≥4500 jam; Shorts Pool jalan untuk channel yang subs-nya masih di bawah 1000. Satu video tidak diulang di channel yang sama sampai semua file di pool sudah pernah tayang di channel itu.</div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
             <input type="file" id="sp-file-input" multiple accept=".mp4,.mov,.webm" style="display:none" onchange="uploadShortsPoolFiles(this.files); this.value=''">
             <button class="btn btn-p btn-sm" onclick="document.getElementById('sp-file-input').click()">⬆️ Upload Video ke Pool</button>
@@ -4455,27 +4455,44 @@ function renderShortsPool() {
   } else {
     h += '<div style="margin-bottom:8px"><b style="color:var(--text)">' + d.count + ' video di pool</b> — ' + d.files.slice(0, 5).map(f => escapeHtml(f)).join(', ') + (d.count > 5 ? ' … (+' + (d.count - 5) + ' lagi)' : '') + '</div>';
   }
-  h += '<div style="max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--r)"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;color:var(--muted)"><th style="padding:6px 8px">Channel</th><th style="padding:6px 8px;text-align:right">Subs</th><th style="padding:6px 8px;text-align:right">Sudah tayang</th><th style="padding:6px 8px;text-align:right">Sisa</th><th style="padding:6px 8px">Status</th></tr></thead><tbody>';
+  h += '<div style="max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:var(--r)"><table style="width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap"><thead><tr style="text-align:left;color:var(--muted)"><th style="padding:6px 8px">Channel</th><th style="padding:6px 8px">Strategi</th><th style="padding:6px 8px;text-align:right">Subs</th><th style="padding:6px 8px;text-align:right">Jam Tayang</th><th style="padding:6px 8px">Reguler</th><th style="padding:6px 8px">Pool</th><th style="padding:6px 8px;text-align:right">Tayang</th><th style="padding:6px 8px;text-align:right">Sisa</th><th style="padding:6px 8px">Terakhir</th></tr></thead><tbody>';
   h += (d.channels || []).map(c => {
-    const subs = subsMap[c.yt_id];
+    const subs = (c.subs != null) ? c.subs : subsMap[c.yt_id];
     const subsTxt = (subs == null) ? '—' : _fmtNum(subs);
-    const elig = (subs == null) ? '<span class="pill p-muted">Subs belum dicek</span>'
-      : (subs < 1000 ? '<span class="pill p-green">Ikut ✅</span>' : '<span class="pill p-muted">Tidak ikut (≥1000)</span>');
+    const watchTxt = (c.watch == null) ? '—' : _fmtNum(Math.round(c.watch));
+    const grpPill = '<span class="pill p-cyan" title="' + escapeHtml(c.reason || '') + '">' + escapeHtml(c.group_label || '—') + '</span>';
+    const reg = (c.regular ? '✅ Jalan' : '⏸️ Stop') + ' ' + _spOvSelect(c.yt_id, 'regular', (c.override || {}).regular || 'auto');
+    const pool = (c.pool ? '✅ Jalan' : '⏸️ Mati') + ' ' + _spOvSelect(c.yt_id, 'pool', (c.override || {}).pool || 'auto');
     const last = c.status === 'published' ? ('✅ ' + escapeHtml(c.last_title || '') + (c.last_slot ? ' (' + escapeHtml(c.last_slot) + ')' : ''))
       : c.status === 'failed' ? '❌ Gagal: ' + escapeHtml(c.last_title || '')
       : c.status === 'exhausted' ? 'Semua file sudah tayang di channel ini'
       : c.status === 'skipped' ? 'Dilewati (file tidak valid)'
       : c.status === 'uploading' ? '⏳ Meng-upload…'
       : '—';
-    return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">' + escapeHtml(c.name) + '</td><td style="padding:6px 8px;text-align:right">' + subsTxt + '</td><td style="padding:6px 8px;text-align:right">' + c.posted + '</td><td style="padding:6px 8px;text-align:right">' + c.remaining + '</td><td style="padding:6px 8px">' + elig + ' ' + last + '</td></tr>';
+    return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">' + escapeHtml(c.name) + '</td><td style="padding:6px 8px">' + grpPill + '</td><td style="padding:6px 8px;text-align:right">' + subsTxt + '</td><td style="padding:6px 8px;text-align:right">' + watchTxt + '</td><td style="padding:6px 8px">' + reg + '</td><td style="padding:6px 8px">' + pool + '</td><td style="padding:6px 8px;text-align:right">' + c.posted + '</td><td style="padding:6px 8px;text-align:right">' + c.remaining + '</td><td style="padding:6px 8px">' + last + '</td></tr>';
   }).join('');
   h += '</tbody></table></div>';
+  h += '<div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.5">Jam tayang = data Analytics asli 365 hari; "—" berarti channel belum login Analytics (reguler jalan seperti biasa). Ambang strategi: subs 1000, jam tayang 4500 — akan ditinjau sebelum Feb 2027 (syarat monetisasi naik jadi 8000 jam). Override: Auto = ikut grup otomatis, ON/OFF = paksa.</div>';
   if (d.count) {
     h += '<div style="margin-top:8px;max-height:120px;overflow:auto">';
     h += d.files.map((f, i) => '<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(f) + '</span><button class="btn btn-g btn-sm" onclick="deleteShortsPoolFileByIdx(' + i + ')" title="Hapus dari pool">✕</button></div>').join('');
     h += '</div>';
   }
   el.innerHTML = h;
+}
+function _spOvSelect(yt_id, key, cur) {
+  const opts = [['auto', 'Auto'], ['on', 'ON'], ['off', 'OFF']];
+  return '<select onchange="setChannelStrategyOverride(\'' + yt_id + '\', \'' + key + '\', this.value)" style="font-size:11px;padding:2px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text)" title="Override ' + (key === 'regular' ? 'video reguler' : 'Shorts Pool') + ' — Auto = ikut grup otomatis">' +
+    opts.map(o => '<option value="' + o[0] + '"' + (o[0] === cur ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>';
+}
+function setChannelStrategyOverride(yt_id, key, val) {
+  const c = (_spData && _spData.channels ? _spData.channels : []).find(x => x.yt_id === yt_id) || {};
+  const ov = Object.assign({}, c.override || { regular: 'auto', pool: 'auto' });
+  ov[key] = val;
+  fetch('/api/set_channel_strategy_override', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ yt_id: yt_id, regular: ov.regular, pool: ov.pool }) })
+    .then(r => r.json())
+    .then(d => { toast(d.message, d.status === 'success' ? 'success' : 'error'); if (d.status === 'success') fetchShortsPool(); })
+    .catch(() => toast('Gagal menyimpan override', 'error'));
 }
 function uploadShortsPoolFiles(files) {
   if (!files || !files.length) return;

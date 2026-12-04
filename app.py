@@ -1594,10 +1594,19 @@ SHORTS_POOL_DIR = os.path.join(BASE_UPLOAD, 'shorts_pool')
 SHORTS_POOL_STATE_FILE = os.path.join(BASE_DIR, 'shorts_pool_state.json')
 SHORTS_POOL_EXTS = {'.mp4', '.mov', '.webm'}
 SHORTS_POOL_SLOTS = ('05:00', '17:00')
-SHORTS_POOL_SUBS_LIMIT = 1000
 SHORTS_POOL_MAX_DUR_SEC = 180
 SHORTS_POOL_MAX_FILE_BYTES = 200 * 1024 * 1024  # sama seperti galeri
 SHORTS_POOL_SLOT_WINDOW_MIN = 30  # slot dianggap jatuh tempo 30 mnt sesudah jamnya
+
+# 🎯 STRATEGI CHANNEL (v1.4.40, perintah user 4 Des 2026 23:04 WIB):
+# ambang jam tayang 4500 jam + subs 1000 — SATU tempat, mudah diubah.
+# CATATAN: syarat monetisasi naik jadi 8000 jam mulai 1 Feb 2027 —
+# ambang 4500 ini mengikuti perintah user 4 Des 2026 dan akan ditinjau
+# sebelum Feb 2027.
+STRATEGY_WATCH_HOURS = 4500
+STRATEGY_SUBS_LIMIT = 1000
+# Pool memakai ambang subs yang sama dengan strategi (satu angka).
+SHORTS_POOL_SUBS_LIMIT = STRATEGY_SUBS_LIMIT
 AUTO_SHORTS_TITLE_LABELS = {
     'sleep': 'Musik Tidur Nyenyak', 'lofi': 'Lofi Santai untuk Fokus',
     'piano': 'Piano Menenangkan', 'hujan': 'Suara Hujan Menenangkan',
@@ -7973,6 +7982,10 @@ def clear_gallery_folder():
 def get_shorts_pool():
     files = _shorts_pool_list_files()
     state = _shorts_pool_state_load()
+    try:
+        _cache = _load_video_stats_cache()
+    except Exception:
+        _cache = {}
     chans = []
     for c in database_channel:
         yt_id = c.get('yt_id')
@@ -7980,6 +7993,15 @@ def get_shorts_pool():
             continue
         ent = state.get(yt_id) or {}
         posted = ent.get('posted') or []
+        # 🎯 v1.4.40: strategi channel (grup + keputusan efektif + override).
+        try:
+            st = _strategy_for_channel(c, _cache)
+        except Exception as e:
+            print(f"[strategi] gagal hitung {yt_id}: {e}", flush=True)
+            st = {'group': 'belum_diketahui', 'label': 'Belum Diketahui',
+                  'subs': None, 'watch': None, 'regular': True, 'pool': False,
+                  'override': {'regular': 'auto', 'pool': 'auto'},
+                  'reason': 'Gagal menghitung strategi.'}
         chans.append({
             'yt_id': yt_id, 'name': c.get('name', yt_id),
             'posted': len(posted),
@@ -7988,6 +8010,10 @@ def get_shorts_pool():
             'status': ent.get('status'),
             'last_title': ent.get('title'),
             'last_video_id': ent.get('video_id'),
+            'subs': st['subs'], 'watch': st['watch'],
+            'group': st['group'], 'group_label': st['label'],
+            'regular': st['regular'], 'pool': st['pool'],
+            'reason': st['reason'], 'override': st['override'],
         })
     return jsonify({'status': 'success', 'count': len(files),
                     'files': files, 'channels': chans})
@@ -8060,6 +8086,35 @@ def delete_shorts_pool_file():
     except Exception as e:
         return jsonify({"status": "error", "message": f"Gagal menghapus: {e}"}), 500
     return jsonify({"status": "success", "message": f"{name} dihapus dari Shorts Pool."})
+
+
+@app.route('/api/set_channel_strategy_override', methods=['POST'])
+def set_channel_strategy_override():
+    """Override manual strategi per channel (panel): paksa reguler/pool
+    ON/OFF atau kembali ke 'auto' (ikut grup otomatis). Body JSON:
+    {yt_id, regular: 'auto'|'on'|'off', pool: 'auto'|'on'|'off'}."""
+    data = request.get_json(silent=True) or {}
+    yt_id = (data.get('yt_id') or '').strip()
+    if not _valid_yt_id(yt_id):
+        return jsonify({"status": "error", "message": "Channel tidak valid."}), 400
+    for key in ('regular', 'pool'):
+        if str(data.get(key) or 'auto') not in ('auto', 'on', 'off'):
+            return jsonify({"status": "error", "message": f"Override {key} tidak valid (auto/on/off)."}), 400
+    with db_lock:
+        target = next((c for c in database_channel if c.get('yt_id') == yt_id), None)
+        if target is None:
+            return jsonify({"status": "error", "message": "Channel tidak ditemukan."}), 404
+        target['strategy_override'] = {
+            'regular': str(data.get('regular') or 'auto'),
+            'pool': str(data.get('pool') or 'auto')}
+        name = target.get('name', yt_id)
+        try:
+            save_channels(database_channel)
+        except Exception as e:
+            print(f"Gagal simpan strategy_override {yt_id}: {e}", flush=True)
+            return jsonify({"status": "error", "message": "Gagal menyimpan perubahan."}), 500
+    return jsonify({"status": "success",
+                    "message": f"Override strategi {name} disimpan."})
 
 
 # ============================================================
@@ -16239,6 +16294,20 @@ def operator_playlist_create():
     ok_key, msg_key, _st = _validate_operator_key(data)
     if not ok_key:
         return jsonify({"status": "error", "message": msg_key}), _st
+    # 🎯 v1.4.40: gate video reguler TERJADWAL — hanya bila pemanggil
+    # menyatakan ini order terjadwal ('scheduled': true, dikirim eksekutor
+    # jadwal). Order manual (Telegram/panel) tidak membawa flag itu dan
+    # TIDAK diblokir. Status 'skipped' (HTTP 200) = dilewati, bukan gagal.
+    if data.get('scheduled'):
+        _job = _playlist_job_get((data.get('job_id') or '').strip())
+        if _job and _job.get('yt_id'):
+            _ch = next((c for c in database_channel if c.get('yt_id') == _job.get('yt_id')), None)
+            if _ch:
+                _allowed, _reason, _stt = _strategy_gate_regular(_ch)
+                if not _allowed:
+                    _strategy_record_gate_skip(_job.get('yt_id'), _ch.get('name', ''), _stt['label'], _reason)
+                    print(f"[strategi] GATE playlist_create {_ch.get('name')}: {_reason}", flush=True)
+                    return jsonify({"status": "skipped", "message": _reason}), 200
     ok, message, http = _playlist_do_create(
         (data.get('job_id') or '').strip(), (data.get('video_id') or '').strip(),
         data.get('publish_date') or '', data.get('privacy') or 'public',
@@ -16438,6 +16507,24 @@ def operator_zumo_create():
     ok_key, msg_key, _st = _validate_operator_key(data)
     if not ok_key:
         return jsonify({"status": "error", "message": msg_key}), _st
+    # 🎯 v1.4.40: gate video reguler TERJADWAL — hanya bila pemanggil
+    # menyatakan ini order terjadwal ('scheduled': true, dikirim eksekutor
+    # jadwal) dan mode-nya menghasilkan video tayang ('assemble'/'upload').
+    # Mode 'bank' hanya mengisi bank lagu (tidak tayang) — tidak di-gate.
+    # Order manual (Telegram/panel) tidak membawa flag itu dan TIDAK
+    # diblokir. Status 'skipped' (HTTP 200) = dilewati, bukan gagal.
+    if data.get('scheduled') and _ZUMO_CORE_OK:
+        _mode = (str(data.get('mode') or 'upload')).strip().lower()
+        _mode = {'to_bank': 'bank', 'from_bank': 'assemble'}.get(_mode, _mode)
+        if _mode in ('assemble', 'upload'):
+            _yt = (data.get('yt_id') or '').strip() or _zumo_core.ZUMO_COZY_YT_ID
+            _ch = next((c for c in database_channel if c.get('yt_id') == _yt), None)
+            if _ch:
+                _allowed, _reason, _stt = _strategy_gate_regular(_ch)
+                if not _allowed:
+                    _strategy_record_gate_skip(_yt, _ch.get('name', ''), _stt['label'], _reason)
+                    print(f"[strategi] GATE zumo_create {_ch.get('name')}: {_reason}", flush=True)
+                    return jsonify({"status": "skipped", "message": _reason, "job_id": ""}), 200
     ok, message, http, job_id = _zumo_do_create(data)
     return jsonify({"status": "success" if ok else "error",
                     "message": message, "job_id": job_id}), http
@@ -18005,6 +18092,10 @@ def _shorts_pool_tick(now_wib=None):
                 "Upload video dulu ke Shorts Pool di panel (atau kirim filenya), "
                 "besok saya coba lagi 🙏")
         return
+    try:
+        _tick_cache = _load_video_stats_cache()
+    except Exception:
+        _tick_cache = {}
     for slot, slot_key in due:
         aired_today = []
         quota_skipped = []
@@ -18016,12 +18107,27 @@ def _shorts_pool_tick(now_wib=None):
             try:
                 if _channel_paused(yt_id):
                     continue
-                subs = _shorts_pool_channel_subs(channel)
-                if subs is None:
-                    print(f"[shorts-pool] lewati {ch_name}: subs tidak diketahui", flush=True)
+                # 🎯 v1.4.40: keputusan pool dari strategi channel (grup +
+                # override manual). Perubahan grup dicatat untuk ringkasan.
+                st = _strategy_for_channel(channel, _tick_cache)
+                _last_group = state.get('_last_group') or {}
+                if _last_group.get(yt_id) and _last_group.get(yt_id) != st['group']:
+                    _changes = [g for g in (state.get('_group_changes') or [])
+                                if str(g.get('date')) == date_str]
+                    _changes.append({'date': date_str, 'yt_id': yt_id,
+                                     'channel': ch_name,
+                                     'old': _last_group.get(yt_id),
+                                     'old_label': (STRATEGY_GROUPS.get(_last_group.get(yt_id)) or {}).get('label', _last_group.get(yt_id)),
+                                     'new': st['group'],
+                                     'new_label': st['label'],
+                                     'at': now_wib.isoformat()})
+                    state['_group_changes'] = _changes
+                _last_group[yt_id] = st['group']
+                state['_last_group'] = _last_group
+                _shorts_pool_state_save(state)
+                if not st['pool']:
+                    print(f"[shorts-pool] lewati {ch_name}: Pool mati (grup {st['label']})", flush=True)
                     continue
-                if subs >= SHORTS_POOL_SUBS_LIMIT:
-                    continue  # sudah >= 1000 subs, otomatis berhenti ikut
                 key = str(yt_id)
                 entry = state.get(key) or {}
                 if entry.get('last_slot') == slot_key:
@@ -18092,8 +18198,9 @@ def _shorts_pool_tick(now_wib=None):
                 "⚠️ *Shorts Pool — kuota upload project habis* ⏳\n"
                 f"Slot {slot} dilewati untuk: *{_tg_escape(', '.join(quota_skipped))}*.\n"
                 "Kuota 100 upload/hari per project Google sudah habis — besok dicoba lagi.")
-        # Ringkasan harian: sesudah slot 17:00, hitung SEMUA yang tayang
-        # hari ini (slot 05:00 + 17:00). Hanya bila ada yang tayang.
+        # Ringkasan harian: sesudah slot 17:00 — SEMUA yang tayang hari ini
+        # (slot 05:00 + 17:00) + perubahan grup channel + video reguler
+        # yang di-skip gate. Hanya bila ada isinya (bila kosong: diam).
         if slot == '17:00' and state.get('_summary_date') != date_str:
             state['_summary_date'] = date_str
             _shorts_pool_state_save(state)
@@ -18101,13 +18208,28 @@ def _shorts_pool_tick(now_wib=None):
                       for k, e in state.items()
                       if isinstance(e, dict) and e.get('status') == 'published'
                       and str(e.get('last_slot', '')).startswith(date_str)]
-            if todays:
-                lines = '\n'.join(
-                    f"• {n}: {t}" + (f" — https://youtu.be/{v}" if v else "")
-                    for n, t, v in todays)
-                send_tg_message(
-                    f"🎬 *Shorts Pool — ringkasan hari ini* ✅\n"
-                    f"{len(todays)} video tayang hari ini:\n{lines}")
+            changes = [g for g in (state.get('_group_changes') or [])
+                       if str(g.get('date')) == date_str]
+            skips = [s for s in (state.get('_gate_skips') or [])
+                     if str(s.get('date')) == date_str]
+            if todays or changes or skips:
+                msg = "🎬 *Shorts Pool — ringkasan hari ini* ✅\n"
+                if todays:
+                    lines = '\n'.join(
+                        f"• {n}: {t}" + (f" — https://youtu.be/{v}" if v else "")
+                        for n, t, v in todays)
+                    msg += f"{len(todays)} video tayang hari ini:\n{lines}\n"
+                if changes:
+                    clines = '\n'.join(
+                        f"• {g.get('channel', '?')}: {g.get('old_label', g.get('old'))} → {g.get('new_label', g.get('new'))}"
+                        for g in changes)
+                    msg += f"\n📊 Perubahan grup channel:\n{clines}\n"
+                if skips:
+                    slines = '\n'.join(
+                        f"• {s.get('channel', '?')} ({s.get('group', '?')}): video reguler terjadwal di-skip"
+                        for s in skips)
+                    msg += f"\n⏸️ Video reguler di-skip gate hari ini:\n{slines}\n"
+                send_tg_message(msg)
 
 
 def shorts_pool_scheduler_loop():
@@ -18124,6 +18246,129 @@ def shorts_pool_scheduler_loop():
             _shorts_pool_tick()
         except Exception as e:
             print(f"[shorts-pool] tick gagal: {e}", flush=True)
+
+
+# ============================================================
+# 🎯 STRATEGI CHANNEL (v1.4.40, perintah user 4 Des 2026 23:04 WIB)
+# Satu tempat penentu grup per channel — dipakai panel (kartu Shorts
+# Pool), scheduler pool, DAN gate video reguler terjadwal. Data ASLI
+# saja: subs dari Data API (video_stats_cache, seperti analytics),
+# jam tayang HANYA dari Analytics asli 365 hari (_fetch_watch_hours_real,
+# cache 1 jam); TIDAK PERNAH estimasi (dihapus di v1.4.39).
+#   kejar_jam_tayang: subs >= 1000, jam < 4500 → reguler JALAN, pool MATI
+#   kejar_subs:       subs < 1000, jam >= 4500 → reguler STOP, pool JALAN
+#   keduanya:         subs < 1000, jam < 4500 → reguler JALAN, pool JALAN
+#   siap:             subs >= 1000, jam >= 4500 → reguler STOP, pool MATI
+#   belum_diketahui:  jam asli tidak ada (belum login Analytics) →
+#                     reguler JALAN; pool JALAN bila subs < 1000
+# Override manual per channel (channels_db.json 'strategy_override'):
+# {'regular': 'auto'|'on'|'off', 'pool': 'auto'|'on'|'off'} — 'auto'
+# = ikut grup; 'on'/'off' = paksa. Grup/label tetap tampil apa adanya.
+# ============================================================
+STRATEGY_GROUPS = {
+    'kejar_jam_tayang': {
+        'label': 'Kejar Jam Tayang',
+        'reason': 'Subs sudah ≥1000, jam tayang <4500 — video reguler jalan, Shorts Pool mati.'},
+    'kejar_subs': {
+        'label': 'Kejar Subscribe',
+        'reason': 'Jam tayang sudah ≥4500, subs <1000 — video reguler STOP, fokus Shorts.'},
+    'keduanya': {
+        'label': 'Keduanya',
+        'reason': 'Subs <1000 dan jam <4500 — video reguler + Shorts Pool jalan.'},
+    'siap': {
+        'label': 'Siap',
+        'reason': 'Subs ≥1000 dan jam ≥4500 — kedua target tercapai, reguler + Pool berhenti.'},
+    'belum_diketahui': {
+        'label': 'Belum Diketahui',
+        'reason': 'Jam tayang belum diketahui — login Analytics. Reguler jalan; Pool jalan bila subs <1000.'},
+}
+
+
+def _strategy_for_channel(channel, cache=None):
+    """Hitung grup + keputusan efektif satu channel. Kembalikan dict
+    {group, label, subs, watch, regular, pool, override, reason}.
+    subs None (tidak ada cache & API gagal) → grup belum_diketahui,
+    pool MATI (konservatif: tidak bisa memastikan subs < 1000),
+    reguler JALAN."""
+    yt_id = channel.get('yt_id') if channel else None
+    subs = _shorts_pool_channel_subs(channel) if channel else None
+    watch = None
+    if yt_id:
+        if cache is None:
+            try:
+                cache = _load_video_stats_cache()
+            except Exception:
+                cache = {}
+        try:
+            watch, _h30 = _fetch_watch_hours_real(channel, yt_id, cache)
+        except Exception as e:
+            print(f"[strategi] gagal baca jam {yt_id}: {e}", flush=True)
+            watch = None
+    subs_n = subs if subs is not None else 0
+    if watch is None or subs is None:
+        group = 'belum_diketahui'
+    elif subs_n >= STRATEGY_SUBS_LIMIT and watch < STRATEGY_WATCH_HOURS:
+        group = 'kejar_jam_tayang'
+    elif subs_n < STRATEGY_SUBS_LIMIT and watch >= STRATEGY_WATCH_HOURS:
+        group = 'kejar_subs'
+    elif subs_n < STRATEGY_SUBS_LIMIT and watch < STRATEGY_WATCH_HOURS:
+        group = 'keduanya'
+    else:
+        group = 'siap'
+    regular = group not in ('kejar_subs', 'siap')
+    pool = (subs is not None) and (subs_n < STRATEGY_SUBS_LIMIT)
+    ov = channel.get('strategy_override') or {}
+    if not isinstance(ov, dict):
+        ov = {}
+    if ov.get('regular') in ('on', 'off'):
+        regular = (ov.get('regular') == 'on')
+    if ov.get('pool') in ('on', 'off'):
+        pool = (ov.get('pool') == 'on')
+    info = STRATEGY_GROUPS[group]
+    reason = info['reason']
+    if subs is None and watch is not None:
+        reason = ('Subs belum diketahui — data channel belum bisa dibaca. '
+                  'Reguler jalan; Pool mati sampai subs terkonfirmasi <1000.')
+    return {'group': group, 'label': info['label'], 'subs': subs,
+            'watch': watch, 'regular': regular, 'pool': pool,
+            'override': {'regular': ov.get('regular') or 'auto',
+                         'pool': ov.get('pool') or 'auto'},
+            'reason': reason}
+
+
+def _strategy_gate_regular(channel, cache=None):
+    """Gate video reguler TERJADWAL. Kembalikan (allowed, reason, strategy).
+    allowed=False bila keputusan efektif reguler MATI (grup kejar_subs /
+    siap, kecuali override reguler ON). Dipakai endpoint operator yang
+    dipanggil eksekutor jadwal (playlist_create, zumo_create) bila
+    request membawa 'scheduled': true. Order manual (tanpa flag itu)
+    TIDAK pernah diblokir."""
+    st = _strategy_for_channel(channel, cache)
+    if st['regular']:
+        return True, '', st
+    subs_txt = ('—' if st['subs'] is None else str(st['subs']))
+    watch_txt = ('—' if st['watch'] is None else str(st['watch']))
+    reason = (f"Channel grup {st['label']} — video reguler terjadwal "
+              f"dihentikan (subs {subs_txt}, jam tayang {watch_txt}). "
+              f"Override di panel bila perlu.")
+    return False, reason, st
+
+
+def _strategy_record_gate_skip(yt_id, ch_name, group_label, reason):
+    """Catat video reguler yang di-skip gate ke state pool (dibaca
+    ringkasan harian 17:00). Hanya log + ringkasan, bukan alert."""
+    try:
+        state = _shorts_pool_state_load()
+        today = _wib_now().strftime('%Y-%m-%d')
+        skips = [s for s in (state.get('_gate_skips') or [])
+                 if str(s.get('date')) == today]
+        skips.append({'date': today, 'yt_id': yt_id, 'channel': ch_name,
+                      'group': group_label, 'reason': reason,
+                      'at': _wib_now().isoformat()})
+        state['_gate_skips'] = skips
+        _shorts_pool_state_save(state)
+    except Exception as e:
+        print(f"[strategi] gagal catat gate skip: {e}", flush=True)
 
 
 def _auto_shorts_tick(now_wib=None):

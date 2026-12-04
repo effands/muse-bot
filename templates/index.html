@@ -1241,7 +1241,7 @@ input[type=file] { font-family: var(--font-d); font-size: 13px; }
 
       <div class="stats-grid">
         <div class="stat s1"><div class="stat-lbl">TOTAL VIEWS</div><div class="stat-val" id="st-views" style="color:var(--accent)">…</div><div class="stat-note">All channels</div><div class="stat-ico">👁</div></div>
-        <div class="stat s2"><div class="stat-lbl">WATCH TIME (JAM)</div><div class="stat-val" id="st-watch" style="color:var(--accent2)">…</div><div class="stat-note">Est. 90 hari</div><div class="stat-ico">⏱</div></div>
+        <div class="stat s2"><div class="stat-lbl">JAM TAYANG (ANALYTICS)</div><div class="stat-val" id="st-watch" style="color:var(--accent2)">…</div><div class="stat-note" id="st-watch-note">365 hari, data asli</div><div class="stat-ico">⏱</div></div>
         <div class="stat s3"><div class="stat-lbl">SUBSCRIBERS</div><div class="stat-val" id="st-subs" style="color:var(--accent3)">…</div><div class="stat-note">Total</div><div class="stat-ico">👥</div></div>
         <div class="stat s4"><div class="stat-lbl">ACTIVE TASKS</div><div class="stat-val" id="st-active" style="color:var(--green)">…</div><div class="stat-note">Running</div><div class="stat-ico">⚡</div></div>
         <div class="stat s5"><div class="stat-lbl">CHANNEL</div><div class="stat-val" id="st-channels" style="color:var(--yellow)">…</div><div class="stat-note">Terhubung</div><div class="stat-ico">📺</div></div>
@@ -1273,11 +1273,12 @@ input[type=file] { font-family: var(--font-d); font-size: 13px; }
               <thead><tr style="text-align:left;color:var(--muted);font-family:var(--font-m);font-size:10px;border-bottom:1px solid var(--border)">
                 <th style="padding:6px 8px">NO</th><th style="padding:6px 8px">CHANNEL</th><th style="padding:6px 8px">STATUS</th><th style="padding:6px 8px">GROUP</th><th style="padding:6px 8px">UPDATED</th>
                 <th style="padding:6px 8px;text-align:right">SUBSCRIBE</th><th style="padding:6px 8px;text-align:right">VIDEOS</th>
+                <th style="padding:6px 8px;text-align:right">TOTAL VIEW</th>
                 <th style="padding:6px 8px;text-align:right">VIEW 48H</th>
                 <th style="padding:6px 8px">AGE</th>
                 <th style="padding:6px 8px">MONETISASI</th><th style="padding:6px 8px">OPEN</th>
               </tr></thead>
-              <tbody id="ch-detail-tbody"><tr><td colspan="11" style="padding:10px 8px;color:var(--muted)">Memuat detail channel…</td></tr></tbody>
+              <tbody id="ch-detail-tbody"><tr><td colspan="12" style="padding:10px 8px;color:var(--muted)">Memuat detail channel…</td></tr></tbody>
             </table>
           </div>
           <div id="ch-detail-note" style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5"></div>
@@ -7019,9 +7020,12 @@ function fetchAnalytics(force) {
 
 function renderAnalytics() {
   const fv = document.getElementById('analytics_filter').value; const monBox = document.getElementById('mon-box');
-  let tV = 0, tS = 0, tW = 0, cL = [], cV = [], cS = [];
+  // 🔥 v1.4.39: jam tayang yang ditampilkan HANYA yang asli dari Analytics
+  // (watch_365h_real, 365 hari). Estimasi (views × durasi rata-rata) DIHAPUS
+  // dari semua tampilan — channel tanpa login Analytics tampil "—".
+  let tV = 0, tS = 0, tW = 0, tWReal = false, cL = [], cV = [], cS = [];
   if (fv === 'ALL') {
-    monBox.style.display = 'none'; analyticsData.forEach(d => { tV += d.views; tS += d.subs; tW += d.watch_hours; cL.push(d.name); cV.push(d.views); cS.push(d.subs); });
+    monBox.style.display = 'none'; analyticsData.forEach(d => { tV += d.views; tS += d.subs; if (d.watch_365h_real != null) { tW += d.watch_365h_real; tWReal = true; } cL.push(d.name); cV.push(d.views); cS.push(d.subs); });
     drawChart('Perbandingan Views & Subs', cL, cV, cS, 'bar');
   } else if (fv.indexOf('group:') === 0) {
     // 🔥 v1.3.68: filter per GROUP — kartu + grafik menjumlah channel
@@ -7030,26 +7034,26 @@ function renderAnalytics() {
     monBox.style.display = 'none';
     const gname = fv.slice(6);
     const gids = {}; (channels || []).forEach(c => { if ((c.group || '').trim() === gname) gids[c.yt_id] = true; });
-    analyticsData.forEach(d => { if (gids[d.yt_id]) { tV += d.views; tS += d.subs; tW += d.watch_hours; cL.push(d.name); cV.push(d.views); cS.push(d.subs); } });
+    analyticsData.forEach(d => { if (gids[d.yt_id]) { tV += d.views; tS += d.subs; if (d.watch_365h_real != null) { tW += d.watch_365h_real; tWReal = true; } cL.push(d.name); cV.push(d.views); cS.push(d.subs); } });
     drawChart('Perbandingan Views & Subs — Group ' + gname, cL, cV, cS, 'bar');
   } else {
     monBox.style.display = 'block'; const d = analyticsData.find(x => x.yt_id === fv);
     if (d) {
-      tV = d.views; tS = d.subs; tW = d.watch_hours;
+      tV = d.views; tS = d.subs; tW = d.watch_365h_real || 0; tWReal = d.watch_365h_real != null;
       // Ambang jam tayang mengikuti aturan monetisasi yang berlaku
       // (4.000 jam s.d. 31 Jan 2027, 8.000 jam mulai 1 Feb 2027) — dari
       // helper yang sama dengan tabel detail channel, bukan hardcode.
       const reqW = (d.monetization && d.monetization.watch_required) || 4000;
-      const pS = Math.min((tS / 1000) * 100, 100); const pW = Math.min((tW / reqW) * 100, 100);
-      const wLbl = document.getElementById('mon-w-label'); if (wLbl) wLbl.textContent = 'Watch Hours (' + reqW.toLocaleString() + ', est.)';
+      const pS = Math.min((tS / 1000) * 100, 100); const pW = tWReal ? Math.min((tW / reqW) * 100, 100) : 0;
+      const wLbl = document.getElementById('mon-w-label'); if (wLbl) wLbl.textContent = tWReal ? 'Jam Tayang Asli (' + reqW.toLocaleString() + ', Analytics)' : 'Jam Tayang (butuh login Analytics)';
       document.getElementById('prog-subs').style.width = pS + '%'; document.getElementById('prog-watch').style.width = pW + '%';
-      document.getElementById('mon-s-pct').textContent = Math.round(pS) + '%'; document.getElementById('mon-w-pct').textContent = Math.round(pW) + '%';
+      document.getElementById('mon-s-pct').textContent = Math.round(pS) + '%'; document.getElementById('mon-w-pct').textContent = tWReal ? Math.round(pW) + '%' : '—';
       const sb = document.getElementById('mon-status');
-      if (tS >= 1000 && tW >= reqW) { sb.textContent = '🎉 MEMENUHI SYARAT'; sb.className = 'pill p-green'; } else { sb.textContent = '❌ BELUM SYARAT'; sb.className = 'pill p-red'; }
+      if (tS >= 1000 && tWReal && tW >= reqW) { sb.textContent = '🎉 MEMENUHI SYARAT'; sb.className = 'pill p-green'; } else if (!tWReal) { sb.textContent = '⚠️ JAM TAYANG BELUM DICEK'; sb.className = 'pill p-yellow'; } else { sb.textContent = '❌ BELUM SYARAT'; sb.className = 'pill p-red'; }
       drawChart('Statistik: ' + d.name, ['Subscribers', 'Videos'], [d.subs, d.videos], [], 'doughnut');
     }
   }
-  document.getElementById('st-views').textContent = tV.toLocaleString(); document.getElementById('st-watch').textContent = tW.toLocaleString(); document.getElementById('st-subs').textContent = tS.toLocaleString();
+  document.getElementById('st-views').textContent = tV.toLocaleString(); document.getElementById('st-watch').textContent = tWReal ? tW.toLocaleString() : '—'; document.getElementById('st-subs').textContent = tS.toLocaleString(); const wNote = document.getElementById('st-watch-note'); if (wNote) wNote.textContent = tWReal ? 'Analytics 365 hari' : 'butuh login Analytics';
   renderChannelTable();
   renderVideoStats(); renderFormulaAnalytics();
 }
@@ -7696,7 +7700,7 @@ function renderChannelTable() {
   const chById = {}; (channels || []).forEach(c => { chById[c.yt_id] = c; });
   if (!rows.length) {
     const loading = (channels || []).length > 0;
-    tb.innerHTML = '<tr><td colspan="11" style="padding:10px 8px;color:var(--muted)">'
+    tb.innerHTML = '<tr><td colspan="12" style="padding:10px 8px;color:var(--muted)">'
       + ((_fv.indexOf('group:') === 0 && (analyticsData || []).length)
           ? 'Tidak ada data untuk group ini.'
           : (loading ? 'Memuat detail channel…'
@@ -7716,8 +7720,12 @@ function renderChannelTable() {
     const thumb = c.thumbnail ? `<img src="${escapeHtml(c.thumbnail)}" style="width:28px;height:28px;border-radius:50%;vertical-align:middle;margin-right:6px;object-fit:cover">` : '';
     const mon = d.monetization || {};
     const subsDone = (mon.subs || 0) >= (mon.subs_required || 1000);
+    // 🔥 v1.4.39: "Siap Monet" hanya bila kesiapan dari data ASLI (jam tayang
+    // Analytics atau jalur Shorts) — siap lewat estimasi TIDAK ditampilkan,
+    // jatuh ke progres subs (angka yang valid).
+    const readyReal = mon.status === 'ready' && (mon.watch_real || mon.via === 'shorts');
     const monBadge = mon.status === 'monetized' ? '<span class="pill p-green">💰 Monetisasi Aktif</span>'
-      : mon.status === 'ready' ? '<span class="pill p-green">✅ Siap Monet (est.)</span>'
+      : readyReal ? '<span class="pill p-green">✅ Siap Monet</span>'
       : subsDone ? '<span class="pill mon-subs-done">✅ ' + _fmtNum(mon.subs) + '/' + _fmtNum(mon.subs_required) + ' subs</span>'
       : '<span class="pill p-muted">⏳ ' + _fmtNum(mon.subs) + '/' + _fmtNum(mon.subs_required) + ' subs</span>';
     const v48title = d.snap_48h ? 'Periode ' + d.snap_48h + ' → ' + (d.snap_ref || '') : 'Butuh snapshot 2 hari';
@@ -7729,6 +7737,7 @@ function renderChannelTable() {
       + '<td style="padding:6px 8px">' + escapeHtml(d.updated_label || '—') + '</td>'
       + '<td style="padding:6px 8px;text-align:right">' + _fmtNum(d.subs) + '</td>'
       + '<td style="padding:6px 8px;text-align:right">' + _fmtNum(d.videos) + '</td>'
+      + '<td style="padding:6px 8px;text-align:right">' + _fmtNum(d.views) + '</td>'
       + '<td style="padding:6px 8px;text-align:right" title="' + escapeHtml(v48title) + '">' + _fmtNum(d.views_48h) + '</td>'
       + '<td style="padding:6px 8px">' + escapeHtml(d.age_label || '—') + '</td>'
       + '<td style="padding:6px 8px">' + monBadge + '</td>'
@@ -7743,7 +7752,7 @@ function renderChannelTable() {
   if (noteEl) noteEl.innerHTML = '<details class="data-note"><summary>ⓘ Tentang data ini</summary><div>'
     + 'Views, Subscribe, Videos, Umur channel: <b>YouTube Data API</b> (cache 1 jam). '
     + 'VIEW 48H: selisih dari <b>snapshot harian channel</b> — kolom terisi bertahap; channel baru tampil "—" sampai riwayat snapshot cukup (butuh snapshot 2 hari). '
-    + 'Jam tayang untuk kesiapan monetisasi adalah <b>estimasi</b> (90 hari terakhir); keputusan akhir monetisasi ada di YouTube Studio. '
+    + 'Jam tayang hanya tampil bila channel sudah login Analytics (data asli); keputusan akhir monetisasi ada di YouTube Studio. '
     + 'REVENUE tidak ditampilkan — tidak ada data penghasilan dari API; estimasi RPM hanya di kartu Monetisasi di bawah.'
     + (anySnap ? '' : ' <b>Snapshot channel baru mulai tercatat hari ini</b> — kolom delta & tren akan terisi bertahap dalam 2–28 hari.')
     + '</div></details>';
@@ -7759,7 +7768,7 @@ function renderChannelTable() {
       + '<div style="font-weight:700;font-size:12px;margin-bottom:4px">💰 KESIAPAN MONETISASI</div>'
       + '<div style="font-size:11px;color:var(--muted);margin-bottom:8px;line-height:1.6">Syarat saat ini: ' + escapeHtml(rule.rule_label || '') + (rule.rule_next ? '<br>' + escapeHtml(rule.rule_next) : '') + '</div>'
       + '<div style="overflow-x:auto"><table class="monet-table"><thead><tr>'
-      + ['channel|Channel', 'subs|Subs', 'watch|Jam Tayang est.', 'shorts|Shorts 90 hari', 'status|Status'].map(function (kv) {
+      + ['channel|Channel', 'subs|Subs', 'watch|Jam Tayang (Analytics)', 'shorts|Shorts 90 hari', 'status|Status'].map(function (kv) {
           const p = kv.split('|');
           const arrow = _monSort.key === p[0] ? (_monSort.dir === 1 ? ' ▲' : ' ▼') : '';
           return '<th class="sortable" onclick="monSortBy(\'' + p[0] + '\')" style="cursor:pointer;white-space:nowrap" title="Klik untuk mengurutkan">' + p[1] + arrow + '</th>';
@@ -7771,7 +7780,7 @@ function renderChannelTable() {
         const m = d.monetization || {};
         if (_monSort.key === 'channel') return (d.name || '').toLowerCase();
         if (_monSort.key === 'subs') return m.subs || 0;
-        if (_monSort.key === 'watch') return m.watch_est == null ? -1 : m.watch_est;
+        if (_monSort.key === 'watch') return m.watch_real ? (m.watch_est || 0) : -1;
         if (_monSort.key === 'shorts') return m.shorts_complete ? (m.shorts_views || 0) : -1;
         if (_monSort.key === 'status') return m.status === 'monetized' ? 3 : m.status === 'ready' ? 2 : 1;
         return 0;
@@ -7785,22 +7794,25 @@ function renderChannelTable() {
     }
     mrows.forEach(d => {
       const m = d.monetization || {};
+      // 🔥 v1.4.39: kolom Jam Tayang hanya menampilkan data ASLI Analytics
+      // (m.watch_real) — tanpa login Analytics tampil "—", estimasi dihapus.
+      const readyReal = m.status === 'ready' && (m.watch_real || m.via === 'shorts');
       const statusBadge = m.status === 'monetized' ? '<span class="pill p-green">💰 Monetisasi Aktif</span>'
-        : m.status === 'ready' ? '<span class="pill p-green">✅ Siap Monet (est.)</span>'
+        : readyReal ? '<span class="pill p-green">✅ Siap Monet</span>'
         : '<span class="pill p-yellow">⏳ Belum Siap</span>';
       const subsTxt = _fmtNum(m.subs) + '/' + _fmtNum(m.subs_required);
-      const wTxt = m.watch_est == null ? '—' : (m.watch_real ? '' : '~') + Number(m.watch_est).toLocaleString() + '/' + _fmtNum(m.watch_required) + (m.watch_real ? ' ✓' : '');
+      const wTxt = m.watch_real ? Number(m.watch_est).toLocaleString() + '/' + _fmtNum(m.watch_required) + ' ✓' : '—';
       const shortsCell = m.shorts_complete
         ? bar(Number(m.shorts_views || 0).toLocaleString() + '/' + Number(m.shorts_required || 0).toLocaleString(), pctOf(m.shorts_views, m.shorts_required))
         : '<span class="muted" style="font-size:11px">belum bisa dihitung (klip Clipper tidak terlacak)</span>';
       h += '<tr><td style="font-weight:600;white-space:nowrap">' + escapeHtml(d.name) + '</td>'
         + '<td>' + bar(subsTxt, pctOf(m.subs, m.subs_required)) + '</td>'
-        + '<td>' + bar(wTxt, m.watch_est == null ? 0 : pctOf(m.watch_est, m.watch_required)) + '</td>'
+        + '<td>' + bar(wTxt, m.watch_real ? pctOf(m.watch_est, m.watch_required) : 0) + '</td>'
         + '<td>' + shortsCell + '</td>'
         + '<td>' + statusBadge + (m.status === 'monetized' ? '<div class="muted" style="font-size:10px">penanda manual</div>' : '') + '</td></tr>';
     });
     h += '</tbody></table></div>'
-      + '<div style="font-size:10px;color:var(--muted);margin-top:6px">Jam tayang adalah estimasi (Data API tidak menyediakan total 365 hari); angka pasti ada di YouTube Studio.</div>'
+      + '<div style="font-size:10px;color:var(--muted);margin-top:6px">Jam tayang hanya tampil bila channel sudah login Analytics (data asli YouTube, 365 hari); angka pasti ada di YouTube Studio.</div>'
       + '</div>';
     sumEl.innerHTML = h;
   }

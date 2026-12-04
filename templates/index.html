@@ -650,6 +650,8 @@ input[type=color] { padding:0; height:36px; width:100%; border:1px solid var(--b
 .task-row:hover { border-color:var(--border2); }
 /* 🔥 BARU: task yang sedang ANTRE / menunggu diberi sorot KUNING agar mudah dibedakan */
 .task-row.q-waiting { border:1px solid rgba(255,201,77,.5); background:linear-gradient(90deg, rgba(255,201,77,.1), var(--card2)); box-shadow:0 0 10px rgba(255,201,77,.15); }
+/* 🔥 v1.4.43: task yang SEDANG RENDER diberi sorot HIJAU menonjol (border + latar + glow) agar langsung ketahuan dari sekali lihat — beda dari antrean (kuning) dan job aktif lain (netral/cyan) */
+.task-row.q-rendering { border:1px solid rgba(0,232,135,.55); background:linear-gradient(90deg, rgba(0,232,135,.14), var(--card2)); box-shadow:0 0 12px rgba(0,232,135,.22); }
 .task-icon { font-size:20px; width:36px; text-align:center; flex-shrink:0; }
 .task-info { flex:1; min-width:0; }
 .task-name { font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:2px; }
@@ -1070,6 +1072,7 @@ input[type=file] { font-family: var(--font-d); font-size: 13px; }
 :root .btn-danger, :root .btn-danger:hover { box-shadow: none; }
 .step.active .step-num { box-shadow: none; }
 .task-row.q-waiting { box-shadow: none; }
+.task-row.q-rendering { box-shadow: none; }
 .ch-mini-av, .ch-con-av { background: var(--accent3); }
 .gitem-thumb { background: var(--card2); }
 [data-theme="light"] .btn-p { background: var(--accent); color: #ffffff; }
@@ -6979,9 +6982,11 @@ function renderTasks() {
             // 🔥 v1.2.18: bar progres render/upload (hanya bila task sedang jalan).
             const _pct = (typeof t.progress_pct === 'number') ? Math.max(0, Math.min(100, Math.round(t.progress_pct))) : null;
             const _pst = String(t.progress_stage || '');
+            // 🔥 v1.4.43: job SEDANG RENDER disorot hijau (baris + pill + bar progres) — beda jelas dari antrean (kuning) dan job aktif lain (cyan/netral). Pill tetap menampilkan status live ("Merender 31%") — itulah badge-nya.
+            const _render = (_pst === 'render' && _pct !== null) || _st.includes('Merender');
             const _bar = (_pct !== null && (_pst === 'render' || _pst === 'upload'))
-              ? `<div style="margin-top:4px;height:6px;border-radius:3px;background:var(--accent-dim);overflow:hidden"><div style="height:100%;width:${_pct}%;background:var(--accent);border-radius:3px"></div></div><div style="font-size:10px;color:var(--text2);margin-top:2px">${_pst === 'upload' ? '🚀 Mengunggah' : '⚙️ Merender'} ${_pct}%</div>` : '';
-            return `<div class="task-row${_qw ? ' q-waiting' : ''}"><div class="task-icon">${_qw ? '⏳' : '⚙️'}</div><div class="task-info"><div class="task-name">${escapeHtml(t.title || 'Task')}</div><div class="task-meta">${escapeHtml(t.time || '')}${t.thumb_status ? `<span style="color:var(--text2);font-size:10px"> · 🖼️ ${escapeHtml(t.thumb_status)}</span>` : ''}</div>${_bar}</div><span class="pill ${_qw ? 'p-yellow' : 'p-cyan'}" style="flex-shrink:0;max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escapeHtml(shortsStripLinks(t.status) || '—')}">${escapeHtml(shortsStripLinks(t.status) || '—')}</span><span class="task-actions">${_apprBtns}<button class="stop-btn" title="Hentikan" onclick="stopTask(${Number(t.id)})">Stop</button></span></div>`;
+              ? `<div style="margin-top:4px;height:6px;border-radius:3px;background:var(--accent-dim);overflow:hidden"><div style="height:100%;width:${_pct}%;background:${_pst === 'render' ? 'var(--green)' : 'var(--accent)'};border-radius:3px"></div></div><div style="font-size:10px;color:${_pst === 'render' ? 'var(--green)' : 'var(--text2)'};${_pst === 'render' ? 'font-weight:700;' : ''}margin-top:2px">${_pst === 'upload' ? '🚀 Mengunggah' : '⚙️ Merender'} ${_pct}%</div>` : '';
+            return `<div class="task-row${_qw ? ' q-waiting' : ''}${_render ? ' q-rendering' : ''}"><div class="task-icon">${_qw ? '⏳' : '⚙️'}</div><div class="task-info"><div class="task-name">${escapeHtml(t.title || 'Task')}</div><div class="task-meta">${escapeHtml(t.time || '')}${t.thumb_status ? `<span style="color:var(--text2);font-size:10px"> · 🖼️ ${escapeHtml(t.thumb_status)}</span>` : ''}</div>${_bar}</div><span class="pill ${_render ? 'p-green' : (_qw ? 'p-yellow' : 'p-cyan')}" style="flex-shrink:0;max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escapeHtml(shortsStripLinks(t.status) || '—')}">${escapeHtml(shortsStripLinks(t.status) || '—')}</span><span class="task-actions">${_apprBtns}<button class="stop-btn" title="Hentikan" onclick="stopTask(${Number(t.id)})">Stop</button></span></div>`;
           }
         }).join('');
         html += `<div class="q-group-content">${rows}</div>`;

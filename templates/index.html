@@ -4558,6 +4558,7 @@ function uploadShortsPoolFiles(files) {
   if (prog) prog.style.display = 'block';
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/upload_shorts_pool', true);
+  xhr.setRequestHeader('X-CSRF-Token', window.CSRF_TOKEN || ''); // 🔒 v1.4.42: XHR mentah tidak dibungkus wrapper fetch — tanpa header ini semua upload pool 403 "Token CSRF tidak valid"
   xhr.upload.onprogress = e => {
     if (e.lengthComputable && bar && pct) {
       const p = Math.round(e.loaded / e.total * 100);
@@ -5148,6 +5149,7 @@ function uploadGalleryFiles(files) {
 
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/upload_gallery', true);
+  xhr.setRequestHeader('X-CSRF-Token', window.CSRF_TOKEN || ''); // 🔒 v1.4.42: sama seperti upload pool — XHR mentah butuh header CSRF sendiri
   xhr.upload.onprogress = function(e) {
     if (e.lengthComputable) {
       const percent = Math.round((e.loaded / e.total) * 100);

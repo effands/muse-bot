@@ -3425,7 +3425,7 @@ async function saveChannelGroupInput(el) {
   await saveChannelGroup(td.dataset.yt || '', name, td);
 }
 async function saveChannelGroup(ytId, group, el) {
-  const res = await fetch('/api/set_channel_group', { method: 'POST', body: JSON.stringify({ yt_id: ytId, group }) });
+  const res = await fetch('/api/set_channel_group', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ yt_id: ytId, group }) };
   const d = await res.json().catch(() => ({}));
   if (res.ok && d.status === 'success') {
     toast(group ? `Group tersimpan → ${group}.` : 'Channel keluar dari group.', 'ok');
@@ -3566,7 +3566,7 @@ async function saveChannelEmail(el) {
   const inp = td.querySelector('.em-input'); if (!inp) return;
   const email = inp.value.trim();
   const ytId = td.dataset.yt || '';
-  const res = await fetch('/api/set_channel_email', { method: 'POST', body: JSON.stringify({ yt_id: ytId, email }) });
+  const res = await fetch('/api/set_channel_email', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ yt_id: ytId, email }) };
   const d = await res.json().catch(() => ({}));
   if (res.ok && d.status === 'success') {
     toast(email ? 'Email tersimpan.' : 'Email dikosongkan.', 'ok');
@@ -4302,7 +4302,7 @@ async function saveSchedModal() {
     publish_time: (document.getElementById('sc-publish') || {}).value || '',
     duration_sec: parseInt(((document.getElementById('sc-dur') || {}).value || '30'), 10),
   };
-  const res = await fetch('/api/schedules/save', { method: 'POST', body: JSON.stringify(body) });
+  const res = await fetch('/api/schedules/save', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) };
   const d = await res.json().catch(() => ({}));
   if (res.ok && d.status === 'success') {
     toast(d.message || 'Jadwal disimpan.', 'ok');
@@ -4317,13 +4317,13 @@ async function deleteSched(id) {
   const label = row ? `${row.channel_name} — ${schedKindLabel(row.kind)}` : id;
   const what = row && row.kind === 'shorts' ? 'dinonaktifkan (pengaturan tersimpan)' : 'dihapus';
   if (!(await themedConfirm(`Hapus jadwal "${label}"?\nJadwal ini akan ${what}.`, { danger: true, okLabel: 'Ya, Hapus' }))) return;
-  const res = await fetch('/api/schedules/delete', { method: 'POST', body: JSON.stringify({ id }) });
+  const res = await fetch('/api/schedules/delete', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id }) };
   const d = await res.json().catch(() => ({}));
   if (res.ok && d.status === 'success') { toast(d.message || 'Jadwal dihapus.', 'ok'); fetchSchedules(); }
   else toast(d.message || 'Gagal menghapus jadwal.', 'err');
 }
 async function toggleSched(id, enabled) {
-  const res = await fetch('/api/schedules/toggle', { method: 'POST', body: JSON.stringify({ id, enabled }) });
+  const res = await fetch('/api/schedules/toggle', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id, enabled }) };
   const d = await res.json().catch(() => ({}));
   if (res.ok && d.status === 'success') { toast(d.message || 'Jadwal diubah.', 'ok'); fetchSchedules(); }
   else toast(d.message || 'Gagal mengubah jadwal.', 'err');
@@ -7422,7 +7422,7 @@ function analyticsMakeUrl() {
   if (!yt) { toast('Pilih channel dulu.', 'error'); return; }
   if (box) box.style.display = 'block';
   if (out) out.value = 'Membuat link…';
-  fetch('/api/analytics_auth_url', { method: 'POST', body: JSON.stringify({ yt_id: yt, client_id: cid }) })
+  fetch('/api/analytics_auth_url', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ yt_id: yt, client_id: cid }) }
     .then(r => r.json())
     .then(d => {
       if (d.status !== 'success') { toast(d.message || 'Gagal membuat link.', 'error'); if (out) out.value = ''; return; }
@@ -7439,7 +7439,7 @@ function analyticsSaveCode() {
   const cid = (document.getElementById('an-client') || {}).value || '';
   const code = ((document.getElementById('an-code') || {}).value || '').trim();
   if (!yt || !code) { toast('Pilih channel dan tempel kodenya dulu.', 'error'); return; }
-  fetch('/api/analytics_auth_code', { method: 'POST', body: JSON.stringify({ yt_id: yt, client_id: cid, code }) })
+  fetch('/api/analytics_auth_code', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ yt_id: yt, client_id: cid, code }) }
     .then(r => r.json())
     .then(d => {
       if (d.status !== 'success') { toast(d.message || 'Kode ditolak.', 'error'); return; }
@@ -7463,7 +7463,7 @@ function channelAddMakeUrl() {
   const out = document.getElementById('ca-url-out');
   if (box) box.style.display = 'block';
   if (out) out.value = 'Membuat link…';
-  fetch('/api/channel_add_url', { method: 'POST', body: JSON.stringify({ client_id: cid }) })
+  fetch('/api/channel_add_url', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ client_id: cid }) }
     .then(r => r.json())
     .then(d => {
       if (d.status !== 'success') { toast(d.message || 'Gagal membuat link.', 'error'); if (out) out.value = ''; return; }
@@ -7479,7 +7479,7 @@ function channelAddSaveCode() {
   const cid = (document.getElementById('ca-client') || {}).value || '';
   const code = ((document.getElementById('ca-code') || {}).value || '').trim();
   if (!code) { toast('Tempel kodenya dulu.', 'error'); return; }
-  fetch('/api/channel_add_code', { method: 'POST', body: JSON.stringify({ client_id: cid, code }) })
+  fetch('/api/channel_add_code', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ client_id: cid, code }) }
     .then(r => r.json())
     .then(d => {
       if (d.status === 'confirm') { showChannelAddConfirm(d); return; }
@@ -7500,7 +7500,7 @@ function showChannelAddConfirm(d) {
   if (box) box.style.display = 'block';
 }
 function channelAddConfirm() {
-  fetch('/api/channel_add_confirm', { method: 'POST', body: JSON.stringify({}) })
+  fetch('/api/channel_add_confirm', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({}) }
     .then(r => r.json())
     .then(d => {
       if (d.status !== 'success') { toast(d.message || 'Gagal menambah channel.', 'error'); return; }
@@ -7512,7 +7512,7 @@ function channelAddConfirm() {
     }).catch(() => toast('Gagal menambah channel.', 'error'));
 }
 function channelAddCancel() {
-  fetch('/api/channel_add_cancel', { method: 'POST', body: JSON.stringify({}) })
+  fetch('/api/channel_add_cancel', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({}) }
     .then(() => { const box = document.getElementById('ca-confirm-box'); if (box) box.style.display = 'none'; toast('Penambahan channel dibatalkan.', 'info'); })
     .catch(() => { const box = document.getElementById('ca-confirm-box'); if (box) box.style.display = 'none'; });
 }
@@ -7948,7 +7948,7 @@ function closeAddChannelModal() {
   if (modal) modal.style.display = 'none';
 }
 function confirmDeviceAddChannel() {
-  fetch('/api/channel_add_confirm', { method: 'POST', body: JSON.stringify({}) })
+  fetch('/api/channel_add_confirm', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({}) }
     .then(r => r.json())
     .then(data => {
       const st = document.getElementById('add-ch-status');
@@ -7964,7 +7964,7 @@ function confirmDeviceAddChannel() {
     .catch(() => { const st = document.getElementById('add-ch-status'); if (st) st.innerHTML = '<span style="color:var(--red,#f43f5e)">❌ Gagal menghubungi server.</span>'; });
 }
 function cancelDeviceAddChannel() {
-  fetch('/api/channel_add_cancel', { method: 'POST', body: JSON.stringify({}) }).catch(() => {});
+  fetch('/api/channel_add_cancel', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({}) }.catch(() => {});
   closeAddChannelModal();
 }
 

@@ -2675,7 +2675,24 @@ input[type=file] { font-family: var(--font-d); font-size: 13px; }
     if (method !== 'GET' && method !== 'HEAD' && typeof url === 'string' && url.indexOf('/api/') === 0) {
       opts.headers = Object.assign({}, opts.headers, { 'X-CSRF-Token': window.CSRF_TOKEN || '' });
     }
-    return _fetch(url, opts);
+    return _fetch(url, opts).then(function(r) {
+      // 🔥 v1.4.37: sesi login mati -> /api/* dibalas 302 ke /login.
+      // fetch() mengikuti redirect diam-diam, lalu r.json() gagal
+      // (isinya halaman login) dan ditelan .catch kosong -> panel
+      // kelihatan "rusak" (Memuat... selamanya, CPU/RAM/DISK "--").
+      // Begitu respons ternyata halaman login, lempar browser ke /login.
+      try {
+        if (r.redirected) {
+          var u = new URL(r.url, window.location.href);
+          if (u.origin === window.location.origin &&
+              (u.pathname === '/login' || u.pathname.indexOf('/login/') === 0)) {
+            window.location.href = '/login';
+            return new Promise(function() {});
+          }
+        }
+      } catch (e) {}
+      return r;
+    });
   };
   // Cadangan: bila token tidak tertanam saat render, ambil dari server.
   if (!window.CSRF_TOKEN) {

@@ -13054,6 +13054,67 @@ def _playlist_thumb_clip_frame(clip_path, out_path, at_sec=2.0):
     return None
 
 
+def _playlist_thumb_jiplak_enhance(ref_url, out_path, channel_name):
+    """Thumbnail JIPLAK v1.4.37 (user 4 Des 2026 19:56 WIB): SAMA seperti
+    thumbnail referensi — sesudah download, generate ulang dengan prompt
+    simpel. Di server TIDAK ADA API image generation, jadi jalurnya
+    enhance: download thumbnail referensi -> crop 16:9 -> upscale 1280x720
+    (LANCZOS) -> sharpen + warna/kontras naik sedikit -> hasil SAMA,
+    kualitas lebih bagus, perubahan sangat minimal. TIDAK menggambar
+    judul/tracklist kita di atasnya (pelajaran v1.4.29: teks menumpuk
+    teks sampai tidak terbaca) — satu-satunya perubahan: nama channel
+    kita kanan bawah (emas, kecil). Gagal unduh/baca -> None (pemanggil
+    fallback ke jalur standar v1.4.29)."""
+    import urllib.request
+    if not ref_url:
+        return None
+    tmp = out_path + '.ref'
+    try:
+        req = urllib.request.Request(ref_url, headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(req, timeout=30) as r, open(tmp, 'wb') as f:
+            f.write(r.read())
+        from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+        photo = Image.open(tmp).convert('RGB')
+        w, h = photo.size
+        target = 1280 / 720
+        if w / h > target:
+            nw = int(h * target)
+            x = (w - nw) // 2
+            photo = photo.crop((x, 0, x + nw, h))
+        else:
+            nh = int(w / target)
+            y = (h - nh) // 2
+            photo = photo.crop((0, y, w, y + nh))
+        img = photo.resize((1280, 720), Image.LANCZOS)
+        img = img.filter(ImageFilter.UnsharpMask(radius=2, percent=120, threshold=2))
+        img = ImageEnhance.Color(img).enhance(1.08)
+        img = ImageEnhance.Contrast(img).enhance(1.05)
+        draw = ImageDraw.Draw(img, 'RGBA')
+        ch = _clean_upload_text(channel_name or '') or 'ZIMUSE'
+        fsmall = _playlist_thumb_font(26)
+        tw = draw.textlength(ch[:60], font=fsmall)
+        draw.rectangle([1224 - tw - 14, 668, 1240, 706], fill=(0, 0, 0, 110))
+        draw.text((1224 - tw + 2, 676 + 3), ch[:60], font=fsmall, fill=(0, 0, 0, 170))
+        draw.text((1224 - tw, 676), ch[:60], font=fsmall, fill=(255, 216, 140, 255))
+        q = 88
+        while True:
+            img.save(out_path, 'JPEG', quality=q, optimize=True)
+            if os.path.getsize(out_path) <= 2_000_000 or q <= 50:
+                break
+            q -= 8
+        return out_path
+    except Exception as e:
+        print(f"[playlist] thumbnail jiplak gagal ({e}) — fallback jalur standar.",
+              flush=True)
+        return None
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+
+
 def _playlist_make_thumbnail(new_title, channel_name, out_path,
                              bg_image_path=None, ref_description='',
                              badge=None):
@@ -13715,17 +13776,28 @@ def _playlist_build_once(job_id):
                 print(f"[playlist] frame latar gagal ({e}) — pakai gradien.",
                       flush=True)
                 bg_frame = ''
-        try:
-            thumb_path = _playlist_make_thumbnail(
-                new_title, ch_name,
-                os.path.join(job_dir, 'thumb.jpg'),
-                bg_image_path=bg_frame or None,
-                ref_description=job.get('ref_description', ''))
-        except Exception as e:
-            # 🔥 v1.2.22: thumbnail gagal = job GAGAL dengan pesan jelas.
-            # Jangan diam-diam lanjut tanpa thumbnail (dulu: saat upload
-            # fallback ke thumbnail galeri acak — bukan gambar playlist).
-            raise RuntimeError(f'Thumbnail playlist gagal dibuat: {e}')
+        # 🔥 v1.4.37 (user 4 Des 2026 19:56 WIB): job JIPLAK
+        # (research_tier 'link') thumbnail-nya SAMA seperti referensi —
+        # enhance dari thumbnail referensi (lebih tajam, perubahan
+        # minimal). Gagal -> fallback jalur standar v1.4.29. Playlist
+        # biasa / tiru-style tetap jalur standar (latar bersih Pixabay).
+        thumb_path = ''
+        if job.get('research_tier') == 'link' and job.get('ref_thumbnail_url'):
+            thumb_path = _playlist_thumb_jiplak_enhance(
+                job.get('ref_thumbnail_url'),
+                os.path.join(job_dir, 'thumb.jpg'), ch_name) or ''
+        if not thumb_path:
+            try:
+                thumb_path = _playlist_make_thumbnail(
+                    new_title, ch_name,
+                    os.path.join(job_dir, 'thumb.jpg'),
+                    bg_image_path=bg_frame or None,
+                    ref_description=job.get('ref_description', ''))
+            except Exception as e:
+                # 🔥 v1.2.22: thumbnail gagal = job GAGAL dengan pesan jelas.
+                # Jangan diam-diam lanjut tanpa thumbnail (dulu: saat upload
+                # fallback ke thumbnail galeri acak — bukan gambar playlist).
+                raise RuntimeError(f'Thumbnail playlist gagal dibuat: {e}')
         _playlist_job_update(job_id, status='preparing',
                              progress='Membuat task upload...',
                              new_title=new_title, new_description=new_desc,
@@ -14398,8 +14470,12 @@ def _zumo_order_tracks_for_loop(kept, yt_id, job_dir=None):
     return kept
 
 
-def _zumo_rewrite_title(track_titles, theme, channel_name):
-    """Judul video dari judul lagu hasil generate + tema. Nama channel
+def _zumo_rewrite_title_raw(track_titles, theme):
+    """Judul video MENTAH (sebelum dibersihkan/dipotong) dari judul lagu
+    hasil generate + tema. Dipakai _zumo_guard_title_order (v1.4.37) untuk
+    mengukur panjang ASLI judul: _clean_upload_text(max_len=100) memotong
+    diam-diam di batas kata, jadi panjang hasil bersih tidak bisa dipakai
+    mendeteksi kepanjangan (kasus 30 Nov: 101 kar jadi 93 kar). Nama channel
     TIDAK ditempel ke judul (v1.2.23 — _strip_channel_title_suffix juga
     berjaga di _clean_upload_text). Maks 100 karakter, bersih emoji.
     🔥 v1.3.101: tema MUSIK -> judul Inggris SEO (lead track + tema + ekor
@@ -14428,8 +14504,7 @@ def _zumo_rewrite_title(track_titles, theme, channel_name):
             raw = th
         else:
             raw = 'Lagu Zumo'
-        return _clean_upload_text(raw, max_len=100, fallback='Lagu Zumo',
-                                  strip_channel=channel_name)
+        return raw
     # Musik (audiens luar negeri): lead + tema + ekor SEO Inggris.
     # Pemisah "-" (bukan "|": _clean_upload_text membuang "|" sebagai
     # simbol dekoratif — terbukti di tes: judul kehilangan "|").
@@ -14446,8 +14521,15 @@ def _zumo_rewrite_title(track_titles, theme, channel_name):
         raw = f"{th} - {tail}"
     else:
         raw = tail
-    return _clean_upload_text(raw, max_len=100, fallback='Lagu Zumo',
-                              strip_channel=channel_name)
+    return raw
+
+
+def _zumo_rewrite_title(track_titles, theme, channel_name):
+    """Judul video dari judul lagu hasil generate + tema (dibersihkan,
+    maks 100 karakter). Wrapper di atas _zumo_rewrite_title_raw."""
+    return _clean_upload_text(
+        _zumo_rewrite_title_raw(track_titles, theme),
+        max_len=100, fallback='Lagu Zumo', strip_channel=channel_name)
 
 
 def _zumo_build_description(theme, tracks, channel_name, title):
@@ -15103,6 +15185,10 @@ def _zumo_finish_video(job_id, job, job_dir, kept, profile, total_credits,
     # audio digabung, supaya lagu pertama (judul video) cocok dengan
     # waktu loop (malam/siang). Urutan audio + timestamp ikut urutan baru.
     kept = _zumo_order_tracks_for_loop(kept, yt_id, job_dir)
+    # 🔥 v1.4.37 TRACK GUARD (judul): putar pembuka bila judul hasil
+    # hitungan sudah tayang di channel ini atau kepanjangan (>100 kar).
+    kept = _zumo_guard_title_order(
+        kept, theme, job.get('channel_name') or yt_id, yt_id)
     audio_final = os.path.join(job_dir, 'audio_final.mp3')
     _zumo_core.zumo_build_audio(
         [k['path'] for k in kept], audio_final,
@@ -15234,6 +15320,125 @@ def _zumo_finish_video(job_id, job, job_dir, kept, profile, total_credits,
                  f"kredit Kie {total_credits}).")
 
 
+def _zumo_norm_title(t):
+    return (str(t or '').strip()).casefold()
+
+
+def _zumo_channel_zumo_videos(yt_id):
+    """Video-video Zumo channel ini (yang masih aktif + history, terbaru
+    dulu) untuk track guard v1.4.37. history_tasks sudah urutan terbaru
+    dulu (insert(0) saat pindah history)."""
+    out = []
+    for t in list(active_tasks or []):
+        if t.get('yt_id') == yt_id and (
+                t.get('kind') == ZUMO_KIND
+                or (t.get('blueprint') or {}).get('kind') == ZUMO_KIND):
+            out.append(t)
+    for t in list(history_tasks or []):
+        if t.get('yt_id') == yt_id and (
+                t.get('kind') == ZUMO_KIND
+                or (t.get('blueprint') or {}).get('kind') == ZUMO_KIND):
+            out.append(t)
+    return out
+
+
+def _zumo_video_track_titles(task):
+    """Judul lagu di satu video Zumo: dari blueprint.zumo_tracks (sudah
+    disimpan sejak _zumo_create_task); fallback: parse baris 'MM:SS Judul'
+    dari deskripsi blueprint (video lama)."""
+    bp = (task or {}).get('blueprint') or {}
+    rows = bp.get('zumo_tracks') or []
+    titles = [r.get('title') for r in rows
+              if isinstance(r, dict) and r.get('title')]
+    if titles:
+        return titles
+    out = []
+    for line in str(bp.get('description') or '').splitlines():
+        m = re.match(r'^\s*\d{1,2}:\d{2}\s+(.+?)\s*$', line)
+        if m:
+            out.append(m.group(1))
+    return out
+
+
+def _zumo_recent_used_tracks(yt_id, n_videos=4):
+    """{judul_lagu_normal: index_video} — judul lagu yang dipakai N video
+    Zumo terakhir channel ini; index 0 = video terbaru. Dipakai guard
+    assemble."""
+    used = {}
+    for idx, t in enumerate(_zumo_channel_zumo_videos(yt_id)[:n_videos]):
+        for title in _zumo_video_track_titles(t):
+            key = _zumo_norm_title(title)
+            if key and key not in used:
+                used[key] = idx
+    return used
+
+
+def _zumo_channel_used_titles(yt_id):
+    """Semua judul video yang sudah tayang/aktif di channel ini (Zumo +
+    playlist) — guard judul kembar. Normalisasi casefold."""
+    used = set()
+    for t in list(active_tasks or []) + list(history_tasks or []):
+        if t.get('yt_id') == yt_id and t.get('title'):
+            used.add(_zumo_norm_title(t.get('title')))
+    return used
+
+
+def _zumo_pick_bank_guarded(yt_id, ch_name, n):
+    """Pilih N lagu bank untuk assemble (v1.4.37): PALING JARANG dipakai
+    dulu — lagu yang dipakai di 4 video terakhir dihindari; bila bank
+    terlalu kecil untuk mengisi N lagu segar (bank 30 lagu, 7 lagu/video
+    = putaran ~4 hari), otomatis longgarkan ke lagu yang pemakaiannya
+    lebih lama (urut berdasarkan 'video terakhir pemakaian', ambil N
+    teratas). Video tetap tayang — guard TIDAK PERNAH menggagalkan
+    assemble."""
+    import random as _random
+    entries = _zumo_core.zumo_bank_list(ZUMO_BANK_DIR, ch_name)
+    if not entries:
+        return []
+    used = _zumo_recent_used_tracks(yt_id, n_videos=4)
+    # Acak dulu supaya yang sama-sama 'belum pernah dipakai' tidak selalu
+    # terpilih dengan urutan bank yang sama.
+    _random.shuffle(entries)
+    entries.sort(key=lambda e: used.get(
+        _zumo_norm_title(e.get('title') or ''), 99), reverse=True)
+    return entries[:max(1, min(int(n or 1), len(entries)))]
+
+
+def _zumo_guard_title_order(kept, theme, ch_name, yt_id):
+    """Putar urutan lagu supaya lagu PERTAMA (judul video) menghasilkan
+    judul yang (a) BELUM PERNAH tayang di channel ini dan (b) muat
+    <= 100 karakter tanpa terpotong (kasus 30 Nov: 'Midnight Saxophone
+    Nights' + suffix = 101 karakter, ditolak API YouTube). Coba tiap lagu
+    sebagai pembuka; bila semua bentrok/kepanjangan, pakai urutan asli
+    (judul akhirnya tetap lewat _shorts_dedup_title di _zumo_create_task
+    — tapi guard ini yang mencegah suffix '(2)'/'(3)' muncul). Catatan:
+    memutar pembuka bisa menggeser kecocokan waktu-visual (v1.4.30) —
+    judul unik menang atas preferensi waktu."""
+    if not kept or len(kept) < 2:
+        return kept
+    used = _zumo_channel_used_titles(yt_id)
+    for i in range(len(kept)):
+        cand = [kept[i]] + kept[:i] + kept[i + 1:]
+        titles = [k.get('title') or '' for k in cand]
+        new_title = _zumo_rewrite_title(titles, theme, ch_name)
+        if _zumo_norm_title(new_title) in used:
+            continue
+        # Panjang ASLI: judul bersih TANPA pemotongan max_len. Bila > 100,
+        # _clean_upload_text akan memotongnya diam-diam di batas kata
+        # (judul terpotong di tengah frasa — kasus 30 Nov: 101 kar).
+        raw_full = _clean_upload_text(
+            _zumo_rewrite_title_raw(titles, theme),
+            fallback='Lagu Zumo', strip_channel=ch_name)
+        if len(raw_full) > 100:
+            continue
+        if i:
+            print(f"[zumo] guard judul: pembuka digeser ke lagu #{i + 1} "
+                  f"('{titles[0]}') supaya judul unik & <=100 karakter.",
+                  flush=True)
+        return cand
+    return kept
+
+
 def _zumo_build_assemble(job_id, job, job_dir):
     """Rakit video dari BANK (mode 'assemble'): pilih acak N lagu dari
     bank channel -> EQ PIANO per lagu saat perakitan (mastering wajib;
@@ -15248,7 +15453,9 @@ def _zumo_build_assemble(job_id, job, job_dir):
         n = 8
     _zumo_job_update(job_id, status='preparing',
                      progress=f"Memilih {n} lagu acak dari bank {ch_name}...")
-    entries = _zumo_core.zumo_bank_pick(ZUMO_BANK_DIR, ch_name, n)
+    # 🔥 v1.4.37 TRACK GUARD: pilih lagu yang paling jarang dipakai
+    # (hindari lagu 4 video terakhir; longgar otomatis bila bank kecil).
+    entries = _zumo_pick_bank_guarded(yt_id, ch_name, n)
     if not entries:
         raise RuntimeError('Bank audio channel ini masih kosong — generate ke bank dulu (/zumobank).')
     folder = os.path.dirname(_zumo_core.zumo_bank_index_path(ZUMO_BANK_DIR, ch_name))

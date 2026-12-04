@@ -1692,6 +1692,12 @@ CLEANUP_TEMP_MAX_AGE = 6 * 3600      # temp render > 6 jam
 CLEANUP_FINAL_MAX_AGE = 24 * 3600    # final render > 1 hari & task tidak aktif
 CLEANUP_CLIP_MAX_AGE = 7 * 24 * 3600      # output clipper > 7 hari & job tidak aktif
 CLEANUP_DOWNLOAD_MAX_AGE = 7 * 24 * 3600  # download sumber clipper > 7 hari
+# v1.4.44 — umur direktori kerja job playlist/zumo (lihat
+# _cleanup_job_tmp_dirs): 'done' > 1 jam (backstop — sukses normal
+# sudah dihapus _playlist/_zumo_cleanup_after_upload saat upload);
+# 'failed'/yatim/tanpa task > 7 hari (jendela retry manual habis).
+CLEANUP_JOB_TMP_DONE_MAX_AGE = 1 * 3600
+CLEANUP_JOB_TMP_FAILED_MAX_AGE = 7 * 24 * 3600
 
 def _wib_now():
     return datetime.now(ZoneInfo("Asia/Jakarta"))
@@ -6868,8 +6874,145 @@ def _record_channel_success(yt_id):
         pass
 
 
+def _cleanup_job_tmp_dirs():
+    """v1.4.44 — auto-clear direktori kerja job playlist/zumo
+    (uploads/playlist_tmp/<job_id>, uploads/zumo_tmp/<job_id>).
+    Sukses normal SUDAH dihapus _playlist/_zumo_cleanup_after_upload
+    saat upload; yang menumpuk adalah job GAGAL (file sengaja
+    dipertahankan "untuk debug" — selamanya) + job yatim (record job
+    hilang / proses mati di tengah jalan). Pembersih ini backstop-nya.
+    Kembalikan (jumlah_dir, byte_dibebaskan).
+    KONSERVATIF — bila ragu, JANGAN hapus:
+      - dir job 'done' ............ hapus bila umur > 1 jam (video sudah
+        tayang — retry tidak mungkin; sukses normal sudah bersih).
+      - dir job 'failed' .......... hapus bila umur > 7 hari DAN tidak
+        ada task gagal di riwayat < 7 hari yang merujuknya (tombol Retry
+        Telegram masih jalan dalam 7 hari sesudah gagal).
+      - dir yatim (tanpa record job) .. hapus bila umur > 7 hari DAN
+        tidak ada task gagal < 7 hari yang merujuknya.
+      - dir job status lain (downloading/preparing/queued/rendering/
+        uploading/retry) ......... JANGAN PERNAH hapus — KECUALI sudah
+        > 7 hari DAN tidak ada task (aktif maupun riwayat) yang merujuk
+        job itu sama sekali (build macet / proses mati).
+    TIDAK PERNAH menyentuh: task AKTIF yang merujuk dir itu, file di
+    luar playlist_tmp/zumo_tmp (khususnya shorts_pool, zumo_bank,
+    backups, playlist_audio_inbox, /tmp/inbox_audio_r2)."""
+    now = time.time()
+    deleted = 0
+    freed = 0
+    try:
+        with db_lock:
+            _active = list(active_tasks)
+            _history = list(history_tasks)
+    except Exception:
+        _active, _history = [], []
+
+    def _bp_refs(tasks):
+        refs = set()
+        for t in tasks or []:
+            bp = t.get('blueprint') or {}
+            for k in ('playlist_job_id', 'zumo_job_id'):
+                if bp.get(k):
+                    refs.add(str(bp.get(k)))
+            for k in ('playlist_job_dir', 'zumo_job_dir'):
+                if bp.get(k):
+                    refs.add(os.path.abspath(str(bp.get(k))))
+        return refs
+
+    active_refs = _bp_refs(_active)
+    hist_refs = _bp_refs(_history)
+    # Task gagal di riwayat yang masih dalam jendela retry (7 hari):
+    # lindungi dir-nya supaya tombol Retry tetap jalan. finished_at
+    # kosong (entri sangat lama) -> lindungi juga (bila ragu, jangan hapus).
+    failed_recent_refs = set()
+    for t in _history:
+        st = str(t.get('status') or '')
+        if 'Gagal' not in st or 'Tayang' in st or 'Selesai' in st or 'Sukses' in st:
+            continue
+        if not (t.get('blueprint') or {}):
+            continue
+        try:
+            fa = float(t.get('finished_at') or 0)
+        except Exception:
+            fa = 0.0
+        if fa and (now - fa) > CLEANUP_JOB_TMP_FAILED_MAX_AGE:
+            continue  # gagal > 7 hari lalu: jendela retry habis
+        failed_recent_refs |= _bp_refs([t])
+    try:
+        pl_jobs = {str(j.get('job_id')): str(j.get('status') or '')
+                   for j in _playlist_jobs_load().get('jobs', [])}
+    except Exception:
+        pl_jobs = {}
+    try:
+        zm_jobs = {str(j.get('job_id')): str(j.get('status') or '')
+                   for j in _zumo_jobs_load().get('jobs', [])}
+    except Exception:
+        zm_jobs = {}
+    for tmp_dir, job_statuses in ((PLAYLIST_TMP_DIR, pl_jobs),
+                                  (ZUMO_TMP_DIR, zm_jobs)):
+        try:
+            names = os.listdir(tmp_dir)
+        except Exception:
+            continue
+        for name in names:
+            path = os.path.join(tmp_dir, name)
+            try:
+                if not os.path.isdir(path):
+                    continue
+            except Exception:
+                continue
+            abspath = os.path.abspath(path)
+            if name in active_refs or abspath in active_refs:
+                continue  # dir milik task aktif — JANGAN sentuh
+            if name in failed_recent_refs or abspath in failed_recent_refs:
+                continue  # gagal < 7 hari lalu — retry masih mungkin
+            try:
+                age = now - os.stat(path).st_mtime
+            except Exception:
+                continue
+            status = job_statuses.get(name)
+            if status == 'done':
+                if age <= CLEANUP_JOB_TMP_DONE_MAX_AGE:
+                    continue
+            elif status == 'failed':
+                if age <= CLEANUP_JOB_TMP_FAILED_MAX_AGE:
+                    continue
+            elif status is None:
+                if age <= CLEANUP_JOB_TMP_FAILED_MAX_AGE:
+                    continue
+            else:
+                # Status berjalan/antre/dll — hanya bila sudah tua DAN
+                # tidak ada task (aktif maupun riwayat) yang merujuk job
+                # ini sama sekali (build macet / proses mati).
+                if age <= CLEANUP_JOB_TMP_FAILED_MAX_AGE:
+                    continue
+                if name in hist_refs or abspath in hist_refs:
+                    continue
+            try:
+                size = 0
+                for _root, _dirs, _files in os.walk(path):
+                    for _f in _files:
+                        try:
+                            size += os.path.getsize(os.path.join(_root, _f))
+                        except Exception:
+                            pass
+                shutil.rmtree(path, ignore_errors=True)
+                if os.path.exists(path):
+                    continue
+                deleted += 1
+                freed += size
+                print(f"🧹 [auto-clear] hapus dir job {name} "
+                      f"({os.path.basename(tmp_dir)}, status "
+                      f"{status or 'yatim'}, umur {age / 3600:.1f} jam, "
+                      f"{size / 1024 ** 2:.0f} MB).", flush=True)
+            except Exception as e:
+                print(f"🧹 [auto-clear] gagal hapus {path}: {e}", flush=True)
+                continue
+    return deleted, freed
+
+
 def cleanup_old_files():
-    """Hapus file lama yang AMAN dihapus. Kembalikan (jumlah_file, byte).
+    """Hapus file lama yang AMAN dihapus. Kembalikan (jumlah_item, byte).
     TIDAK PERNAH menyentuh: galeri pengguna (uploads/<yt_id>/...),
     config/database (config.json, channels_db.json, tasks_db.json,
     client_secret.json), file task yang sedang aktif, atau file statis
@@ -6878,6 +7021,8 @@ def cleanup_old_files():
       - final render (static/final_*.mp4) .............. > 1 hari & task tidak aktif
       - output clipper (static/clip_*.mp4) ............. > 7 hari & job clipper tidak aktif
       - download sumber clipper (downloads/* media) .... > 7 hari
+      - dir kerja job playlist/zumo (v1.4.44) .......... 'done' > 1 jam;
+        'failed'/yatim > 7 hari (lihat _cleanup_job_tmp_dirs)
     File temp/final task aktif tidak pernah dihapus — render yang sedang
     berjalan selalu aman dari pembersih ini."""
     now = time.time()
@@ -6966,6 +7111,15 @@ def cleanup_old_files():
             _try_delete(os.path.join(dl_dir, name), CLEANUP_DOWNLOAD_MAX_AGE)
     except Exception:
         pass
+    # 5. v1.4.44: direktori kerja job playlist/zumo (lihat
+    # _cleanup_job_tmp_dirs) — job 'done' > 1 jam, 'failed'/yatim > 7
+    # hari; job aktif / dalam retry / gagal < 7 hari TIDAK PERNAH disentuh.
+    try:
+        _n_dirs, _b_dirs = _cleanup_job_tmp_dirs()
+        deleted += _n_dirs
+        freed += _b_dirs
+    except Exception:
+        pass
     return deleted, freed
 
 
@@ -7031,7 +7185,7 @@ def disk_cleanup_loop():
                 n, b = cleanup_old_files()
                 last_run = time.time()
                 if n:
-                    print(f"🧹 [Fase 5] Pembersih harian: {n} file lama dihapus "
+                    print(f"🧹 [Fase 5] Pembersih harian: {n} item lama dihapus "
                           f"({b / 1024 ** 2:.0f} MB dibebaskan).", flush=True)
         except Exception:
             time.sleep(3600)
@@ -18067,14 +18221,18 @@ def _shorts_pool_pick(posted, files):
     return random.choice(remaining)
 
 
-def _shorts_pool_pick_no_dup(posted, files, yt_id):
+def _shorts_pool_pick_no_dup(posted, files, yt_id, exclude=None):
     """Pilih acak satu file yang belum pernah tayang di channel ini DAN
     judul finalnya belum pernah tayang di channel ini (cocok PERSIS
     dengan judul di riwayat tasks_db channel itu — cegah judul duplikat
     di channel yang sama; judul sama di channel lain tetap boleh).
+    `exclude` (v1.4.44): file yang sudah dipilih channel lain di slot
+    yang sama — tidak dipilih lagi, supaya tiap channel beda video
+    dalam satu slot (pool tetap global; beda slot boleh file yang sama).
     Kembalikan (nama_file, [judul_yang_di-skip_karena_sama]) atau
     (None, [...]) bila semua file tersisa judulnya sudah tayang."""
-    remaining = [f for f in files if f not in (posted or [])]
+    _exclude = set(exclude or ())
+    remaining = [f for f in files if f not in (posted or []) and f not in _exclude]
     if not remaining:
         return None, []
     aired = set()
@@ -18094,6 +18252,30 @@ def _shorts_pool_pick_no_dup(posted, files, yt_id):
             continue
         return f, skipped
     return None, skipped
+
+
+def _shorts_pool_skip_reason(posted, pool, dup_skipped):
+    """Alasan channel dilewati saat pick mengembalikan None (tidak ada
+    file yang bisa dipilih). Kembalikan (kind, reason):
+      - 'exhausted' — semua file pool sudah pernah tayang di channel ini.
+      - 'dup' — semua file tersisa judulnya sudah tayang di channel ini.
+      - 'slot_taken' (v1.4.44) — semua file tersisa sudah dipilih channel
+        lain di slot ini (tiap channel wajib beda video per slot).
+      - 'mixed' — sebagian judul sama, sisanya dipakai channel lain.
+    Dipakai _shorts_pool_tick untuk status + alasan di state (tampil di
+    panel) dan log; dipakai juga harness v1.4.44."""
+    unposted = [f for f in (pool or []) if f not in (posted or [])]
+    if not unposted:
+        return 'exhausted', f"semua {len(pool or [])} file sudah pernah tayang"
+    if dup_skipped and len(dup_skipped) >= len(unposted):
+        return 'dup', (f"semua {len(dup_skipped)} file tersisa judulnya "
+                       "sudah tayang di channel ini")
+    if dup_skipped:
+        return 'mixed', (f"{len(dup_skipped)} judul sudah tayang di channel ini + "
+                         f"{len(unposted) - len(dup_skipped)} file dipakai "
+                         "channel lain di slot ini")
+    return 'slot_taken', (f"semua {len(unposted)} file tersisa sudah dipakai "
+                          "channel lain di slot ini")
 
 
 def _shorts_pool_channel_subs(channel):
@@ -18261,6 +18443,9 @@ def _shorts_pool_tick(now_wib=None):
     for slot, slot_key in due:
         aired_today = []
         quota_skipped = []
+        # 🎯 v1.4.44: file yang sudah dipilih channel lain di SLOT INI
+        # (direset tiap slot — beda slot boleh file yang sama).
+        picked_this_slot = set()
         for channel in list(database_channel):
             yt_id = channel.get('yt_id')
             if not yt_id:
@@ -18298,21 +18483,20 @@ def _shorts_pool_tick(now_wib=None):
                 # 🎯 v1.4.43: skip file yang judul finalnya sudah tayang
                 # di channel ini (cocok persis dengan riwayat) — coba
                 # file lain; bila tidak ada yang lolos, lewati slot.
-                fname, dup_skipped = _shorts_pool_pick_no_dup(posted, pool, yt_id)
+                # 🎯 v1.4.44: `exclude=picked_this_slot` — file yang sudah
+                # dipilih channel lain di slot ini tidak dipilih lagi
+                # (tiap channel wajib beda video dalam satu slot).
+                fname, dup_skipped = _shorts_pool_pick_no_dup(
+                    posted, pool, yt_id, exclude=picked_this_slot)
                 if fname is None:
-                    if dup_skipped:
-                        state[key] = {'posted': posted, 'last_slot': slot_key,
-                                      'status': 'skipped', 'channel': ch_name,
-                                      'reason': f"semua {len(dup_skipped)} file tersisa judulnya sudah tayang di channel ini",
-                                      'at': now_wib.isoformat()}
-                        _shorts_pool_state_save(state)
-                        print(f"[shorts-pool] lewati {ch_name}: semua file tersisa judulnya sudah tayang ({len(dup_skipped)} judul sama)", flush=True)
-                    else:
-                        state[key] = {'posted': posted, 'last_slot': slot_key,
-                                      'status': 'exhausted', 'channel': ch_name,
-                                      'at': now_wib.isoformat()}
-                        _shorts_pool_state_save(state)
-                        print(f"[shorts-pool] lewati {ch_name}: semua {len(pool)} file sudah pernah tayang", flush=True)
+                    _kind, _reason = _shorts_pool_skip_reason(
+                        posted, pool, dup_skipped)
+                    state[key] = {'posted': posted, 'last_slot': slot_key,
+                                  'status': 'exhausted' if _kind == 'exhausted' else 'skipped',
+                                  'channel': ch_name, 'reason': _reason,
+                                  'at': now_wib.isoformat()}
+                    _shorts_pool_state_save(state)
+                    print(f"[shorts-pool] lewati {ch_name}: {_reason}", flush=True)
                     continue
                 for _dup in dup_skipped:
                     print(f"[shorts-pool] skip judul sama {ch_name}: '{_dup}' sudah tayang — coba file lain", flush=True)
@@ -18333,6 +18517,13 @@ def _shorts_pool_tick(now_wib=None):
                     print(f"[shorts-pool] lewati {ch_name}: kuota upload project {pid} habis", flush=True)
                     continue
                 title = _shorts_pool_title(fname)
+                # 🎯 v1.4.44: reserve file untuk slot ini SEBELUM upload —
+                # channel berikutnya tidak akan memilih file yang sama.
+                # Sengaja SESUDAH validasi + kuota (bukan saat pick):
+                # file yang gagal validasi / kehabisan kuota tidak boleh
+                # memblokir channel lain di slot ini. Tick ini single-
+                # thread, jadi tidak ada race antara pick dan reserve.
+                picked_this_slot.add(fname)
                 # Tandai slot SEBELUM upload supaya restart di tengah
                 # upload tidak mengulang slot yang sama.
                 state[key] = {'posted': posted, 'last_slot': slot_key,

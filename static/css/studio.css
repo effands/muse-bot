@@ -60,7 +60,7 @@ body[class*="studio-"] :focus-visible {
 .studio-hub .module-box::before { content: none; }
 .studio-hub .hero-title {
   margin: .75rem 0;
-  font: 750 clamp(2.65rem, 6.25vw, 6rem)/.99 var(--studio-display);
+  font: 750 clamp(1.9rem, 3.4vw, 3.1rem)/1.04 var(--studio-display);
   letter-spacing: -.065em;
 }
 .studio-hub .hero-sub {
@@ -264,7 +264,7 @@ body[class*="studio-"] :focus-visible {
 
 @media (max-width: 767px) {
   .studio-hub .hero { grid-template-columns: minmax(0, 1fr); }
-  .studio-hub .hero .hero-title { font-size: clamp(2.65rem, 9vw, 4rem) !important; line-height: 1 !important; }
+  .studio-hub .hero .hero-title { font-size: clamp(1.75rem, 8vw, 2.5rem) !important; line-height: 1.05 !important; }
   .studio-hub .hero .hero-sub { font-size: .9375rem !important; }
   .studio-hub .hero .hero-badges { display: flex; }
   .studio-signal { min-height: 7rem; }

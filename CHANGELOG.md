@@ -1,3 +1,6 @@
+## 1.4.35
+- Judul hero hub dikecilkan agar tidak terpotong (user 4 Des 2026): `.studio-hub .hero-title` di studio.css dari clamp(2.65rem, 6.25vw, 6rem)/.99 menjadi clamp(1.9rem, 3.4vw, 3.1rem)/1.04; aturan mobile (max-width 767px) dari clamp(2.65rem, 9vw, 4rem) menjadi clamp(1.75rem, 8vw, 2.5rem). Baris kedua "konten Anda." kini tampil penuh di kartu hero.
+
 ## 1.4.17
 - Parser tracklist kini kenal format POLOS (akar hilangnya tracklist, user 23 Nov 2026 07:56 WIB): `_playlist_parse_tracklist` + `_playlist_parse_plain_list` baru — header 'Daftar Lagu:'/'Tracklist:' lalu baris 'Judul – Artis' tanpa nomor/timestamp (format umum kompilasi Melayu/Indonesia) kini terbaca. Tes: referensi Malaysia 'LAGU SLOW ROCK...' → 12 lagu (dulu []); format bernomor/timestamp lama tetap jalan; tanpa daftar tetap []. Video Malaysia Cozy Sax hari ini (sznrhWr271g) thumbnail + deskripsinya sudah diperbaiki manual (tracklist 12 lagu, urutan sama persis).
 

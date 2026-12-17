@@ -435,7 +435,7 @@ _OPERATOR_ENDPOINTS = {'operator_retry_task', 'operator_approve_task',
                       'operator_backup_status', 'operator_playlist_research',
                       'operator_playlist_create', 'operator_playlist_from_url', 'operator_update_panel', 'operator_publish_now',
                       'operator_restart_services', 'operator_set_channel_auto_shorts', 'operator_schedule_create',
-                      'operator_set_channel_publish_time', 'operator_kie_key_add',
+                      'operator_set_channel_publish_time', 'operator_set_strategy_override', 'operator_kie_key_add',
                       'operator_kie_key_list', 'operator_kie_key_del',
                       'operator_zumo_create', 'operator_zumo_status',
                       'operator_zumo_model'}
@@ -17757,6 +17757,41 @@ def operator_set_channel_auto_shorts():
     if not ok_key:
         return jsonify({"status": "error", "message": msg_key}), _st
     return set_channel_auto_shorts()
+
+
+@app.route('/api/operator/set_strategy_override', methods=['POST'])
+def operator_set_strategy_override():
+    """Override strategi channel dari Telegram/mandor: paksa reguler/pool
+    ON/OFF atau 'auto'. Keamanan: wajib `key` == operator_key (HMAC).
+    Logika SAMA dengan panel /api/set_channel_strategy_override."""
+    data = request.get_json(silent=True) or {}
+    ok_key, msg_key, _st = _validate_operator_key(data)
+    if not ok_key:
+        return jsonify({"status": "error", "message": msg_key}), _st
+    yt_id = (data.get('yt_id') or '').strip()
+    if not _valid_yt_id(yt_id):
+        return jsonify({"status": "error", "message": "Channel tidak valid."}), 400
+    for key in ('regular', 'pool'):
+        if str(data.get(key) or 'auto') not in ('auto', 'on', 'off'):
+            return jsonify({"status": "error",
+                            "message": f"Override {key} tidak valid (auto/on/off)."}), 400
+    with db_lock:
+        target = next((c for c in database_channel if c.get('yt_id') == yt_id), None)
+        if target is None:
+            return jsonify({"status": "error", "message": "Channel tidak ditemukan."}), 404
+        target['strategy_override'] = {
+            'regular': str(data.get('regular') or 'auto'),
+            'pool': str(data.get('pool') or 'auto')}
+        name = target.get('name', yt_id)
+        try:
+            save_channels(database_channel)
+        except Exception as e:
+            print(f"Gagal simpan strategy_override {yt_id} (operator): {e}", flush=True)
+            return jsonify({"status": "error", "message": "Gagal menyimpan perubahan."}), 500
+    return jsonify({"status": "success",
+                    "message": f"Override strategi {name} disimpan.",
+                    "channel_name": name,
+                    "override": target['strategy_override']})
 
 
 @app.route('/api/operator/set_channel_publish_time', methods=['POST'])

@@ -4068,33 +4068,53 @@ def _background_worker_loop():
                     source_video = selected_videos[0]
                     bg_paths = [source_video] # Video pertama sebagai background utama
                 
-                    # 🔥 BARU: Concat video utuh (video + audio + subtitle burned jadi satu).
-                    # Karena subtitle sudah di-render permanen di dalam MP4, video digabung
-                    # tanpa re-encode (copy) agar kualitas & subtitle tidak berubah.
+                    # v1.4.47: JANGAN concat-copy video galeri campuran.
+                    # Video dari sumber berbeda bisa beda timebase walau
+                    # codec/resolusi/fps sama; concat demuxer + -c copy
+                    # merusak timestamp di batas file (kelas bug yang
+                    # sama dengan insiden playlist 17 Des 2026). File
+                    # gabungan itu sebenarnya HANYA dipakai untuk ekstrak
+                    # audio, jadi sekarang audio diekstrak per file lalu
+                    # digabung dengan re-encode (pola jalur MP3 klasik) —
+                    # tidak ada lagi concat-copy atas file campuran.
                     if vid_req > 1:
-                        concat_txt = os.path.join(BASE_UPLOAD, f"temp_sv_{task_id}.txt")
-                        _write_concat_list(concat_txt, selected_videos)  # 🔒 #20
-                        merged_video = os.path.join(BASE_UPLOAD, f"temp_mv_{task_id}.mp4")
+                        _seg_audios = []
                         try:
-                            subprocess.run([get_ffmpeg_path(), '-y', '-f', 'concat', '-safe', '0',
-                                            '-i', concat_txt, '-c', 'copy', merged_video],
-                                           check=True, capture_output=True, timeout=3600)
-                        except subprocess.TimeoutExpired:
-                            raise Exception("Gagal menggabungkan video acak! (timeout 3600 dtk)")
-                        except subprocess.CalledProcessError:
-                            raise Exception("Gagal menggabungkan video acak! Pastikan semua video MP4 punya format/kodek sejenis (misal resolusi & fps sama).")
-                        try: os.remove(concat_txt)
-                        except: pass
+                            for _i, _vp in enumerate(selected_videos):
+                                _seg = os.path.join(BASE_UPLOAD, f"temp_sva_{task_id}_{_i}.mp3")
+                                try:
+                                    subprocess.run([get_ffmpeg_path(), '-y', '-i', _vp, '-vn', '-q:a', '0', _seg],
+                                                   check=True, capture_output=True, timeout=1800)
+                                except subprocess.TimeoutExpired:
+                                    raise Exception("Gagal ekstrak audio! (timeout 1800 dtk)")
+                                except subprocess.CalledProcessError:
+                                    raise Exception("Gagal ekstrak audio! Salah satu video galeri mungkin tidak bersuara.")
+                                _seg_audios.append(_seg)
+                            concat_txt = os.path.join(BASE_UPLOAD, f"temp_sv_{task_id}.txt")
+                            _write_concat_list(concat_txt, _seg_audios)  # 🔒 #20
+                            try:
+                                subprocess.run([get_ffmpeg_path(), '-y', '-f', 'concat', '-safe', '0',
+                                                '-i', concat_txt, '-c:a', 'libmp3lame', '-ar', '44100', base_audio],
+                                               check=True, capture_output=True, timeout=3600)
+                            except subprocess.TimeoutExpired:
+                                raise Exception("Gagal menggabungkan audio video acak! (timeout 3600 dtk)")
+                            except subprocess.CalledProcessError:
+                                raise Exception("Gagal menggabungkan audio video acak!")
+                            finally:
+                                try: os.remove(concat_txt)
+                                except: pass
+                        finally:
+                            for _seg in _seg_audios:
+                                try: os.remove(_seg)
+                                except: pass
                     else:
-                        merged_video = source_video # 1 video: pakai langsung tanpa concat
-                
-                    # Ekstrak audio dari video gabungan ke temp_a.mp3 (untuk visualizer)
-                    try:
-                        subprocess.run([get_ffmpeg_path(), '-y', '-i', merged_video, '-vn', '-q:a', '0', base_audio], check=True, capture_output=True, timeout=1800)
-                    except subprocess.TimeoutExpired:
-                        raise Exception("Gagal ekstrak audio! (timeout 1800 dtk)")
-                    except subprocess.CalledProcessError:
-                        raise Exception(f"Gagal ekstrak audio! Video gabungan mungkin tidak bersuara.")
+                        # 1 video: ekstrak audio langsung (untuk visualizer)
+                        try:
+                            subprocess.run([get_ffmpeg_path(), '-y', '-i', source_video, '-vn', '-q:a', '0', base_audio], check=True, capture_output=True, timeout=1800)
+                        except subprocess.TimeoutExpired:
+                            raise Exception("Gagal ekstrak audio! (timeout 1800 dtk)")
+                        except subprocess.CalledProcessError:
+                            raise Exception(f"Gagal ekstrak audio! Video gabungan mungkin tidak bersuara.")
 
                     probe = subprocess.run([get_ffprobe_path(), '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', base_audio], capture_output=True, text=True, check=True, timeout=120)
                     try: base_duration_sec = float(probe.stdout.strip())
@@ -6604,7 +6624,13 @@ def _probe_video(path):
         out = subprocess.run(
             [get_ffprobe_path(), '-v', 'error',
              '-show_entries', 'format=duration,size',
-             '-show_entries', 'stream=codec_type,codec_name,width,height',
+             # v1.4.47: 'duration' stream WAJIB diminta — validator
+             # v1.4.46 membaca durasi stream video dari hasil probe ini,
+             # tapi field-nya tidak pernah diminta ke ffprobe, jadi
+             # vdur selalu 0 dan SEMUA render playlist akan gagal
+             # validasi. avg_frame_rate/time_base sekalian untuk
+             # _playlist_fps + cek uniform klip.
+             '-show_entries', 'stream=codec_type,codec_name,width,height,duration,avg_frame_rate,r_frame_rate,time_base',
              '-of', 'json', path],
             capture_output=True, text=True, timeout=60)
         if out.returncode != 0:
@@ -6730,6 +6756,28 @@ def run_qc_checks(task, video_path, yt_id):
                 failures.append(
                     f"durasi {int(dur // 60)} mnt, target {int(target // 60)} mnt "
                     f"(selisih > {int(tol // 60)} mnt)")
+    # --- (b2) integritas stream VIDEO (v1.4.47) ---
+    # Durasi FORMAT didominasi audio: file dengan timestamp video rusak
+    # (concat copy klip beda timebase, insiden playlist 17 Des 2026)
+    # tetap terlihat "1 jam" padahal hanya klip pertama yang bisa
+    # diputar. QC lama hanya cek durasi format, jadi jalur render
+    # SELAIN playlist (factory loop/special-join/zoom, zumo loop-copy,
+    # shorts) tidak punya penjaga yang sama. Sekarang SEMUA hasil
+    # render wajib: durasi stream video ~= durasi format DAN tidak
+    # ada celah PTS > 2 dtk / DTS mundur. Gagal = tidak di-upload.
+    if vstreams and dur > 0:
+        try:
+            vdur = float(vstreams[0].get('duration') or 0)
+        except Exception:
+            vdur = 0.0
+        if vdur <= 0 or abs(vdur - dur) > max(5.0, 0.01 * dur):
+            failures.append(
+                f"durasi stream video {vdur:.0f} dtk tidak sama dengan "
+                f"durasi file {dur:.0f} dtk (timestamp video rusak)")
+        elif not _playlist_copy_pts_ok(video_path):
+            failures.append(
+                "timestamp video rusak (celah PTS/DTS mundur) — "
+                "video akan buffering setelah klip pertama")
     # --- (c) audio ada & tidak hening ---
     # 🔥 v1.2.6: Shorts WAJIB bersuara (voiceover + musik) — pengecualian
     # "tanpa musik" (Fase 8) DIHAPUS; Short bisu tidak boleh lolos lagi
@@ -15054,12 +15102,22 @@ def _zumo_render(task_id, task, yt_id):
         raise Exception('Dibatalkan')
     final_video = os.path.join(BASE_DIR, f"static/final_{task_id}.mp4")
     if os.path.exists(final_video) and os.path.getsize(final_video) > 0:
+        # v1.4.47: validasi penuh seperti playlist — dulu cukup durasi
+        # format > 0, file final rusak dipakai ulang tiap retry.
+        _pdur = 0
+        _vdur = 0
         try:
             _pv = _probe_video(final_video)
             _pdur = float((_pv.get('format') or {}).get('duration') or 0) if _pv else 0
+            _vs = [x for x in ((_pv or {}).get('streams') or [])
+                   if x.get('codec_type') == 'video']
+            _vdur = float(_vs[0].get('duration') or 0) if _vs else 0
         except Exception:
             _pdur = 0
-        if _pdur > 0:
+            _vdur = 0
+        if (_pdur > 0 and _vdur > 0
+                and abs(_vdur - _pdur) <= max(5.0, 0.01 * _pdur)
+                and _playlist_copy_pts_ok(final_video)):
             task['zumo_render_method'] = task.get('zumo_render_method') or 'reuse-final'
             try:
                 _zumo_job_update(task.get('zumo_job_id'), render_method='reuse-final')
@@ -15148,6 +15206,12 @@ def _zumo_render(task_id, task, yt_id):
                         pass
                 if not os.path.exists(final_video) or os.path.getsize(final_video) == 0:
                     raise Exception('Render Zumo gagal (file final kosong).')
+                # v1.4.47: hasil loop-copy wajib lolos validasi timestamp
+                # + durasi stream video; tidak lolos -> jatuh ke render
+                # penuh di bawah (bukan upload video rusak).
+                if not _playlist_copy_valid(final_video, audio_dur):
+                    raise Exception('Hasil loop-copy Zumo tidak valid '
+                                    '(timestamp/durasi stream video rusak).')
                 task['zumo_render_method'] = 'loop-copy'
                 try:
                     _zumo_job_update(task.get('zumo_job_id'), render_method='loop-copy')

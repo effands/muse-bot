@@ -13728,30 +13728,44 @@ def _playlist_fps(stream):
 
 
 def _playlist_copy_pts_ok(path, max_gap=2.0):
-    """Cek celah timestamp (PTS) antar paket video berurutan.
-    Celah > max_gap detik = gambar akan freeze selama itu di player
-    (penyebab video Aruya/Mahewa 21 Nov 2026 freeze 20-33 dtk).
-    Probe gagal -> lolos (fail-open: jangan gagalkan render bagus
-    hanya karena checker error)."""
+    """Cek timestamp paket video: celah PTS maju > max_gap detik =
+    gambar freeze selama itu di player (penyebab video Aruya/Mahewa
+    21 Nov 2026 freeze 20-33 dtk); DTS mundur = timestamp rusak di
+    batas klip (concat copy klip beda timebase — video tampil
+    durasi penuh tapi hanya klip pertama yang bisa diputar, sisanya
+    buffering selamanya).
+    🔥 v1.4.46: probe gagal -> TIDAK lolos (fail-closed). Dulu
+    fail-open, sehingga file rusak bisa lolos ke upload hanya
+    karena checker-nya error/timeout."""
     try:
         out = subprocess.run(
             [get_ffprobe_path(), '-v', 'error', '-select_streams', 'v:0',
-             '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', path],
+             '-show_entries', 'packet=pts_time,dts_time', '-of', 'csv=p=0', path],
             capture_output=True, text=True, timeout=600)
         if out.returncode != 0:
-            return True
-        prev = None
+            return False
+        prev_pts = None
+        prev_dts = None
+        seen = 0
         for line in (out.stdout or '').splitlines():
+            parts = line.strip().split(',')
+            if len(parts) != 2:
+                continue
             try:
-                t = float(line.strip())
+                pts = float(parts[0])
+                dts = float(parts[1])
             except Exception:
                 continue
-            if prev is not None and t - prev > max_gap:
+            seen += 1
+            if prev_pts is not None and pts - prev_pts > max_gap:
                 return False
-            prev = t
-        return True
+            if prev_dts is not None and dts < prev_dts - 0.001:
+                return False
+            prev_pts = pts
+            prev_dts = dts
+        return seen > 0
     except Exception:
-        return True
+        return False
 
 
 def _playlist_copy_valid(path, audio_dur, tol=5.0):
@@ -13771,18 +13785,24 @@ def _playlist_copy_valid(path, audio_dur, tol=5.0):
         if not vs:
             return False
         dur = float((pv.get('format') or {}).get('duration') or 0)
-        return dur > 0 and abs(dur - audio_dur) <= tol and _playlist_copy_pts_ok(path)
+        # 🔥 v1.4.46: durasi FORMAT didominasi stream audio, jadi file
+        # dengan stream video rusak/pendek tetap terlihat "1 jam".
+        # Wajib cek durasi stream VIDEO-nya sendiri terhadap audio.
+        vdur = float(vs[0].get('duration') or 0)
+        return (dur > 0 and abs(dur - audio_dur) <= tol
+                and vdur > 0 and abs(vdur - audio_dur) <= tol
+                and _playlist_copy_pts_ok(path))
     except Exception:
         return False
 
 
 def _playlist_render(task_id, task, yt_id):
     """Render kompilasi Musik Playlist: loop klip 16:9 + audio referensi.
-    v1.3.9: SELALU coba STREAM COPY dulu (-c copy, ringan & cepat),
-    apa pun klipnya — beda fps/timebase umumnya tetap bisa di-copy
-    (concat demuxer merangkai PTS); bila copy gagal ATAU hasilnya
-    tidak valid (durasi ngaco), baru normalisasi seminimal mungkin
-    (re-encode video ke 720p30, audio tetap copy) lalu concat ulang.
+    🔥 v1.4.46: SELALU normalisasi klip ke 720p30 timebase seragam
+    lalu concat stream-copy + audio AAC. Jalur copy langsung atas
+    klip Pixabay mentah DIHAPUS — klip beda timebase merusak
+    timestamp concat (durasi tampil penuh, hanya klip pertama yang
+    bisa diputar). Hasil akhir wajib lolos _playlist_copy_valid.
     Metode dicatat di task['playlist_render_method']. Durasi final =
     durasi audio.
     🔥 v1.2.21: (a) bila video final dari render sebelumnya masih ada
@@ -13799,12 +13819,23 @@ def _playlist_render(task_id, task, yt_id):
     if os.path.exists(final_video) and os.path.getsize(final_video) > 0:
         # Render sebelumnya sudah sukses (klip lama mungkin sudah
         # dibersihkan) tapi upload gagal — pakai hasil render itu.
+        # 🔥 v1.4.46: WAJIB validasi penuh dulu. Dulu cukup durasi
+        # format > 0, sehingga file rusak dari render lama di-upload
+        # ulang terus setiap retry.
+        _reuse_ok = False
         try:
-            _pv = _probe_video(final_video)
-            _pdur = float((_pv.get('format') or {}).get('duration') or 0) if _pv else 0
+            _audio0 = (task.get('playlist_audio') or '').strip()
+            _adur0 = (_playlist_media_duration(_audio0)
+                      if _audio0 and os.path.exists(_audio0) else 0)
+            if _adur0 > 0:
+                _reuse_ok = _playlist_copy_valid(final_video, _adur0)
+            else:
+                _pv = _probe_video(final_video)
+                _pdur = float((_pv.get('format') or {}).get('duration') or 0) if _pv else 0
+                _reuse_ok = _pdur > 0 and _playlist_copy_pts_ok(final_video)
         except Exception:
-            _pdur = 0
-        if _pdur > 0:
+            _reuse_ok = False
+        if _reuse_ok:
             task['playlist_render_method'] = task.get('playlist_render_method') or 'reuse-final'
             try:
                 _playlist_job_update(task.get('playlist_job_id'), render_method='reuse-final')
@@ -13848,68 +13879,58 @@ def _playlist_render(task_id, task, yt_id):
     os.makedirs(os.path.dirname(concat_txt) or BASE_UPLOAD, exist_ok=True)
     total_dur = sum(i['dur'] for i in infos)
     repeats = max(1, int(-(-audio_dur // total_dur)))  # ceil
-    method = 'copy'
-    use_paths = [i['path'] for i in infos]
+    # 🔥 v1.4.46: SELALU normalisasi, jalur stream-copy DIHAPUS.
+    # Klip Pixabay 720p dari video sumber berbeda bisa beda TIMEBASE
+    # walau codec/resolusi/fps sama (cek 'uniform' lama tidak melihat
+    # timebase). Concat demuxer + -c copy atas klip beda timebase
+    # merusak timestamp di batas klip: durasi tampil penuh (dari
+    # audio) tapi hanya klip pertama (~30 dtk) yang bisa diputar,
+    # sisanya buffering selamanya — terbukti direproduksi lokal
+    # (celah PTS 25 dtk di tiap batas pengulangan). Normalisasi
+    # hanya meng-encode tiap klip unik sekali (hitungan detik),
+    # pengulangan tetap stream-copy, jadi biayanya kecil.
+    method = 'normalize (selalu)'
     norm_files = []
     try:
-        # v1.3.9: PAKSA copy — coba gabung apa adanya dulu, tanpa
-        # normalisasi di depan. (uniform/is_720p hanya dipakai untuk
-        # label metode di job, bukan untuk memutuskan jalur.)
-        # Daftar concat: klip diulang sampai menutup durasi audio.
+        norm_paths = []
+        for idx, info in enumerate(infos):
+            np_out = os.path.join(os.path.dirname(concat_txt), f"pl_norm_{task_id}_{idx}.mp4")
+            _run_ffmpeg_zoom(task_id,
+                             [ff, '-y', '-i', info['path'], '-vf',
+                              'scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30',
+                              '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+                              '-video_track_timescale', '90000',
+                              '-an', np_out],
+                             "FFmpeg Playlist Normalize Error",
+                             total_sec=info['dur'],
+                             pct_base=70.0 * idx / max(1, len(infos)),
+                             pct_span=70.0 / max(1, len(infos)))
+            norm_paths.append(np_out)
+            norm_files.append(np_out)
+        # Daftar concat: klip ternormalisasi diulang sampai menutup
+        # durasi audio. Video stream-copy (seragam penuh: codec,
+        # resolusi, fps, timebase sama), audio SELALU di-encode AAC
+        # (sumber bisa mp3/opus — copy apa adanya ke MP4 rawan
+        # inkompatibel di player/ingest).
         with open(concat_txt, 'w', encoding='utf-8') as f:
             for _r in range(repeats):
-                for p in use_paths:
+                for p in norm_paths:
                     f.write(_concat_list_line(p))
         cmd = [ff, '-y', '-f', 'concat', '-safe', '0', '-i', concat_txt,
                '-i', audio, '-map', '0:v', '-map', '1:a',
-               '-c', 'copy', '-t', f"{audio_dur:.3f}",
-               '-movflags', '+faststart', final_video]
-        # 🔥 v1.2.18: concat via _run_ffmpeg_zoom — progres DIUKUR dari time=
-        # FFmpeg vs durasi audio. Percobaan copy memakai 0-100%; bila gagal
-        # dan jatuh ke normalisasi, progres normalisasi 0-70% lalu concat
-        # 70-100% (angka bisa mundur — itu artinya percobaan copy gagal).
-        # "Dibatalkan"/timeout diteruskan apa adanya (bukan gagal copy).
-        # 🔥 v1.3.75: klip TIDAK seragam (beda codec/resolusi/fps) JANGAN
-        # coba copy — concat copy klip beda fps/timebase terbukti bikin
-        # gambar freeze belasan–puluhan detik (video Aruya + Mahewa
-        # 21 Nov 2026). Langsung normalisasi ke 720p30.
-        copy_ok = False
-        if uniform:
-            try:
-                _run_ffmpeg_zoom(task_id, cmd, "FFmpeg Playlist Concat Error",
-                                 total_sec=audio_dur, pct_base=0.0, pct_span=100.0)
-                copy_ok = _playlist_copy_valid(final_video, audio_dur)
-            except Exception as _ce:
-                if 'Dibatalkan' in str(_ce) or 'timeout' in str(_ce).lower():
-                    raise
-                copy_ok = False
-        if not copy_ok:
-            # Copy gagal / tidak dicoba (klip tidak seragam) / hasilnya
-            # tidak valid (durasi ngaco / ada celah PTS) → normalisasi
-            # semua klip ke 720p30, lalu concat ulang.
-            method = 'normalize (fallback)' if uniform else 'normalize (non-uniform)'
-            norm_paths = []
-            for idx, info in enumerate(infos):
-                np_out = os.path.join(os.path.dirname(concat_txt), f"pl_norm_{task_id}_{idx}.mp4")
-                _run_ffmpeg_zoom(task_id,
-                                 [ff, '-y', '-i', info['path'], '-vf',
-                                  'scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=30',
-                                  '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
-                                  '-an', np_out],
-                                 "FFmpeg Playlist Normalize Error",
-                                 total_sec=info['dur'],
-                                 pct_base=70.0 * idx / max(1, len(infos)),
-                                 pct_span=70.0 / max(1, len(infos)))
-                norm_paths.append(np_out)
-                norm_files.append(np_out)
-            with open(concat_txt, 'w', encoding='utf-8') as f:
-                for _r in range(repeats):
-                    for p in norm_paths:
-                        f.write(_concat_list_line(p))
-            _run_ffmpeg_zoom(task_id, cmd, "FFmpeg Playlist Concat Error",
-                             total_sec=audio_dur, pct_base=70.0, pct_span=30.0)
-        elif not (uniform and is_720p):
-            method = 'copy (forced)' 
+               '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k',
+               '-t', f"{audio_dur:.3f}",
+               '-movflags', '+faststart',
+               '-avoid_negative_ts', 'make_zero', final_video]
+        _run_ffmpeg_zoom(task_id, cmd, "FFmpeg Playlist Concat Error",
+                         total_sec=audio_dur, pct_base=70.0, pct_span=30.0)
+        # 🔥 v1.4.46: hasil akhir WAJIB lolos validasi timestamp +
+        # durasi stream video. Gagal = task gagal (retry render),
+        # BUKAN upload video rusak.
+        if not _playlist_copy_valid(final_video, audio_dur):
+            raise Exception('Hasil render playlist tidak valid '
+                            '(timestamp/durasi stream video rusak) — '
+                            'tidak di-upload.')
         if not os.path.exists(final_video) or os.path.getsize(final_video) == 0:
             raise Exception('Render playlist gagal (file final kosong).')
         task['playlist_render_method'] = method
